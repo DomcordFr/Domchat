@@ -198,26 +198,9 @@ fun BackgroundPicker(
                 Spacer(modifier = Modifier.height(8.dp))
                 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.assistant_page_background_intensity),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${(scrimAlpha * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    
                     DomChatSlider(
                         value = localDim,
                         onValueChange = { 
@@ -229,6 +212,8 @@ fun BackgroundPicker(
                             onDimChange(localDim)
                         },
                         valueRange = 0f..0.85f,
+                        label = stringResource(R.string.assistant_page_background_intensity),
+                        valueText = "${(scrimAlpha * 100).roundToInt()}%",
                         modifier = Modifier.fillMaxWidth()
                     )
                     

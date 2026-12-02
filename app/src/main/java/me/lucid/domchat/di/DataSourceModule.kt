@@ -312,10 +312,21 @@ val dataSourceModule = module {
     }
 
     single<AppImageLoaderFactory> {
-        val okHttpClient = get<OkHttpClient>()
+        val imageHttpClient = OkHttpClient.Builder()
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 16
+                }
+            )
+            .connectTimeout(15.seconds)
+            .readTimeout(20.seconds)
+            .writeTimeout(15.seconds)
+            .build()
         AppImageLoaderFactory { context ->
             ImageLoader.Builder(context)
                 .crossfade(true)
+                .precision(coil3.size.Precision.INEXACT)
                 .memoryCache {
                     MemoryCache.Builder()
                         .maxSizePercent(context, 0.22)
@@ -323,13 +334,13 @@ val dataSourceModule = module {
                 }
                 .diskCache {
                     DiskCache.Builder()
-                        .directory(context.filesDir.resolve("icon_cache").toOkioPath())
-                        .maxSizeBytes(50 * 1024 * 1024)
+                        .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                        .maxSizeBytes(150L * 1024L * 1024L)
                         .build()
                 }
                 .components {
                     add(HttpUrlImageInterceptor())
-                    add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                    add(OkHttpNetworkFetcherFactory(callFactory = { imageHttpClient }))
                     add(SvgDecoder.Factory(scaleToDensity = true))
                 }
                 .build()

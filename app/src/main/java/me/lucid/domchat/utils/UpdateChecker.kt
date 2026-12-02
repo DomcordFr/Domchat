@@ -35,6 +35,8 @@ import me.lucid.domchat.BuildConfig
 import me.lucid.domchat.R
 
 private const val GITHUB_API_URL = "https://api.github.com/repos/DomcordFr/Domchat/releases/latest"
+private const val GITHUB_WEB_LATEST_URL = "https://github.com/DomcordFr/Domchat/releases/latest"
+private const val GITHUB_BASE_URL = "https://github.com"
 
 class UpdateChecker(private val client: PlatformHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -54,6 +56,66 @@ class UpdateChecker(private val client: PlatformHttpClient) {
 
     fun clearForcedCheck() {
         _isForcedCheck.value = false
+    }
+
+    private suspend fun fetchLatestReleaseFromWeb(): UpdateInfo {
+        val webHeaders = mapOf(
+            "Accept" to "text/html,application/xhtml+xml",
+            "User-Agent" to "Domchat ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+        )
+        val latestResp = client.execute(
+            PlatformHttpRequest(
+                method = "GET",
+                url = GITHUB_WEB_LATEST_URL,
+                headers = webHeaders
+            )
+        )
+        if (latestResp.statusCode !in 200..299) {
+            throw Exception("Failed to fetch update info: ${latestResp.statusCode}")
+        }
+        val latestHtml = latestResp.body.decodeToString()
+        val tagMatch = Regex("""/DomcordFr/Domchat/releases/tag/([^\s"'<>/?#]+)""").find(latestHtml)
+            ?: throw Exception("Failed to parse latest release tag")
+        val tag = tagMatch.groupValues[1]
+        val publishedAt = Regex("""<relative-time[^>]*datetime="([^"]+)"""").find(latestHtml)?.groupValues?.getOrNull(1) ?: ""
+
+        val assetsResp = client.execute(
+            PlatformHttpRequest(
+                method = "GET",
+                url = "$GITHUB_BASE_URL/DomcordFr/Domchat/releases/expanded_assets/$tag",
+                headers = webHeaders
+            )
+        )
+        val assetsHtml = if (assetsResp.statusCode in 200..299) assetsResp.body.decodeToString() else latestHtml
+        val arch = getDeviceArchitecture()
+        val apkRegex = Regex("""(/DomcordFr/Domchat/releases/download/[^\s"'<>]+?\.apk)""")
+        val downloads = apkRegex.findAll(assetsHtml)
+            .map { it.groupValues[1] }
+            .distinct()
+            .map { path ->
+                val name = path.substringAfterLast('/')
+                UpdateDownload(
+                    name = name,
+                    url = "$GITHUB_BASE_URL$path",
+                    size = "",
+                    sha256 = null,
+                )
+            }
+            .sortedByDescending { download ->
+                when {
+                    download.name.contains(arch, ignoreCase = true) -> 2
+                    download.name.contains("universal", ignoreCase = true) -> 1
+                    else -> 0
+                }
+            }
+            .toList()
+
+        return UpdateInfo(
+            version = tag.removePrefix("v"),
+            publishedAt = publishedAt,
+            changelog = "",
+            downloads = downloads
+        )
     }
 
     fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
@@ -108,6 +170,8 @@ class UpdateChecker(private val client: PlatformHttpClient) {
                             changelog = release.body,
                             downloads = sortedDownloads
                         )
+                    } else if (response.statusCode == 403 || response.statusCode == 429) {
+                        fetchLatestReleaseFromWeb()
                     } else {
                         throw Exception("Failed to fetch update info: ${response.statusCode}")
                     }

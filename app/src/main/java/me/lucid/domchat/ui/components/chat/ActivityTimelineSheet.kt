@@ -761,6 +761,7 @@ internal fun ActivityTimelinePanel(
                     value = text,
                     onValueChange = { text = it },
                     modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                     maxLines = 6,
                     shape = AppShapes.InputField
                 )

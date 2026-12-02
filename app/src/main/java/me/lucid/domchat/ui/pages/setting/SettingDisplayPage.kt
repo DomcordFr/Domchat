@@ -25,11 +25,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -105,6 +109,7 @@ import kotlin.ranges.ClosedFloatingPointRange
 import me.lucid.domchat.data.model.LiquidGlassMode
 import me.lucid.domchat.data.model.BackgroundBlurMode
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.richtext.MarkdownBlock
 import me.lucid.domchat.ui.components.ui.Select
 import me.lucid.domchat.ui.components.ui.ToastType
@@ -200,12 +205,15 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { contentPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = lazyListState,
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding()),
+                state = lazyListState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
             item {
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -341,8 +349,30 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
 
                         AnimatedVisibility(
                             visible = settings.displaySetting.isAdvancedGlassEnabled,
-                            enter = if (userToggledAdvanced) expandVertically() + fadeIn() else androidx.compose.animation.EnterTransition.None,
-                            exit = if (userToggledAdvanced) shrinkVertically() + fadeOut() else androidx.compose.animation.ExitTransition.None,
+                            enter = if (userToggledAdvanced) {
+                                expandVertically(
+                                    expandFrom = Alignment.Top,
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                ) + fadeIn(tween(420)) + scaleIn(
+                                    initialScale = 0.96f,
+                                    transformOrigin = TransformOrigin(0.5f, 0f),
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                )
+                            } else {
+                                androidx.compose.animation.EnterTransition.None
+                            },
+                            exit = if (userToggledAdvanced) {
+                                shrinkVertically(
+                                    shrinkTowards = Alignment.Top,
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                ) + fadeOut(tween(300)) + scaleOut(
+                                    targetScale = 0.96f,
+                                    transformOrigin = TransformOrigin(0.5f, 0f),
+                                    animationSpec = tween(300),
+                                )
+                            } else {
+                                androidx.compose.animation.ExitTransition.None
+                            },
                         ) {
                             Column(
                                 modifier = Modifier
@@ -394,8 +424,14 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                 }
                                 AnimatedVisibility(
                                     visible = uiIsGlass,
-                                    enter = expandVertically() + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                    ) + fadeIn(tween(400)),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                    ) + fadeOut(tween(280)),
                                 ) {
                                     glassSliderRow(
                                         label = "UI Glass Depth / Refraction",
@@ -407,7 +443,7 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                             localDepthScale = rounded
                                             updateDisplaySetting(vm.settings.value.displaySetting.copy(glassDepthScale = localDepthScale))
                                         },
-                                        valueRange = 0f..2.5f,
+                                        valueRange = 0f..3.0f,
                                     )
                                 }
 
@@ -416,8 +452,14 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                 }
                                 AnimatedVisibility(
                                     visible = uiIsGlass,
-                                    enter = expandVertically() + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                    ) + fadeIn(tween(400)),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                    ) + fadeOut(tween(280)),
                                 ) {
                                     glassSliderRow(
                                         label = "UI Glass Specular Highlight",
@@ -537,8 +579,14 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
 
                                 AnimatedVisibility(
                                     visible = uiIsGlass,
-                                    enter = expandVertically() + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                    ) + fadeIn(tween(400)),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                    ) + fadeOut(tween(280)),
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         HorizontalDivider(
@@ -668,8 +716,30 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
 
                         AnimatedVisibility(
                             visible = settings.displaySetting.isAdvancedGlassEnabled,
-                            enter = if (userToggledAdvanced) expandVertically() + fadeIn() else androidx.compose.animation.EnterTransition.None,
-                            exit = if (userToggledAdvanced) shrinkVertically() + fadeOut() else androidx.compose.animation.ExitTransition.None,
+                            enter = if (userToggledAdvanced) {
+                                expandVertically(
+                                    expandFrom = Alignment.Top,
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                ) + fadeIn(tween(420)) + scaleIn(
+                                    initialScale = 0.96f,
+                                    transformOrigin = TransformOrigin(0.5f, 0f),
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                )
+                            } else {
+                                androidx.compose.animation.EnterTransition.None
+                            },
+                            exit = if (userToggledAdvanced) {
+                                shrinkVertically(
+                                    shrinkTowards = Alignment.Top,
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                ) + fadeOut(tween(300)) + scaleOut(
+                                    targetScale = 0.96f,
+                                    transformOrigin = TransformOrigin(0.5f, 0f),
+                                    animationSpec = tween(300),
+                                )
+                            } else {
+                                androidx.compose.animation.ExitTransition.None
+                            },
                         ) {
                             Column(
                                 modifier = Modifier
@@ -721,8 +791,14 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                 }
                                 AnimatedVisibility(
                                     visible = bubbleIsGlass,
-                                    enter = expandVertically() + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                    ) + fadeIn(tween(400)),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                    ) + fadeOut(tween(280)),
                                 ) {
                                     glassSliderRow(
                                         label = "Bubble Depth / Refraction",
@@ -734,7 +810,7 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                             localBubbleDepth = rounded
                                             updateDisplaySetting(vm.settings.value.displaySetting.copy(bubbleDepthScale = localBubbleDepth))
                                         },
-                                        valueRange = 0f..2.5f,
+                                        valueRange = 0f..3.0f,
                                     )
                                 }
 
@@ -743,8 +819,14 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                                 }
                                 AnimatedVisibility(
                                     visible = bubbleIsGlass,
-                                    enter = expandVertically() + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                                    ) + fadeIn(tween(400)),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                                    ) + fadeOut(tween(280)),
                                 ) {
                                     glassSliderRow(
                                         label = "Bubble Specular Intensity",
@@ -953,7 +1035,25 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     // Progressive Disclosure: Dimming and Blur sliders only show when wallpaper is set
-                    AnimatedVisibility(visible = !globalBg.isNullOrBlank()) {
+                    AnimatedVisibility(
+                        visible = !globalBg.isNullOrBlank(),
+                        enter = expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                        ) + fadeIn(tween(420)) + scaleIn(
+                            initialScale = 0.96f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 140f),
+                        ),
+                        exit = shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                        ) + fadeOut(tween(300)) + scaleOut(
+                            targetScale = 0.96f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = tween(300),
+                        ),
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1129,6 +1229,15 @@ fun SettingDisplayPage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+            item {
+                Spacer(modifier = Modifier.height(64.dp))
+            }
+            }
+            me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                height = 72.dp,
+                fromTop = false,
+            )
         }
     }
 }
@@ -1188,40 +1297,16 @@ private fun glassSliderRow(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.85f),
-                textAlign = TextAlign.End
-            )
-        }
-        DomChatSlider(
-            value = value,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onFinished,
-            valueRange = valueRange,
-            steps = 0,
-        )
-    }
+    DomChatSlider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onFinished,
+        valueRange = valueRange,
+        steps = 0,
+        label = label,
+        valueText = valueText,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
 }
 
 /**
@@ -1384,37 +1469,15 @@ private fun tintSliderRow(
     steps: Int,
     onChange: (Float) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                modifier = Modifier.weight(1f).padding(end = 12.dp)
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                textAlign = TextAlign.End
-            )
-        }
-        DomChatSlider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = valueRange,
-            steps = 0,
-        )
-    }
+    DomChatSlider(
+        value = value,
+        onValueChange = onChange,
+        valueRange = valueRange,
+        steps = 0,
+        label = label,
+        valueText = valueText,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
 }
 
 private fun buildModelCatalogSubtitle(

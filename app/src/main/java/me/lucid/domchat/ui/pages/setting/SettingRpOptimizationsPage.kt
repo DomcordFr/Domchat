@@ -19,7 +19,21 @@ import me.lucid.domchat.ui.modifier.ApplyDialogWindowBlur
 import me.lucid.domchat.ui.modifier.domChatDialogContainerColor
 import me.lucid.domchat.ui.components.ui.DomChatSlider
 import me.lucid.domchat.ui.components.ui.DomChatGlassPillButton
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +92,7 @@ import me.lucid.domchat.R
 import me.lucid.domchat.data.datastore.RpStyleRule
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.theme.AppShapes
 import me.lucid.domchat.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -89,11 +104,30 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
     var displaySetting by remember(settings) { mutableStateOf(settings.displaySetting) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<RpStyleRule?>(null) }
+    var removingRuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var recentlyAddedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val scope = rememberCoroutineScope()
 
     fun updateDisplaySetting(rules: List<RpStyleRule>) {
         val newSetting = displaySetting.copy(rpStyleRules = rules)
         displaySetting = newSetting
         vm.updateSettings(settings.copy(displaySetting = newSetting))
+    }
+
+    fun addRuleAnimated(newRule: RpStyleRule) {
+        recentlyAddedIds = recentlyAddedIds + newRule.id
+        updateDisplaySetting(displaySetting.rpStyleRules + newRule)
+    }
+
+    fun removeRuleAnimated(ruleId: String) {
+        if (ruleId in removingRuleIds) return
+        removingRuleIds = removingRuleIds + ruleId
+        scope.launch {
+            delay(230)
+            updateDisplaySetting(displaySetting.rpStyleRules.filter { it.id != ruleId })
+            removingRuleIds = removingRuleIds - ruleId
+            recentlyAddedIds = recentlyAddedIds - ruleId
+        }
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -125,6 +159,7 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding())
                 .consumeWindowInsets(contentPadding),
             state = lazyListState,
             contentPadding = contentPadding + PaddingValues(16.dp),
@@ -238,6 +273,7 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             val defaultRpPresets = listOf(
+                                Triple("Plain Text (normal)", "plain", "#E5E5EA"),
                                 Triple("Actions (*action*)", "*", "#87CEEB"),
                                 Triple("Dialogue (\"speech\")", "\"", "#FFD700"),
                                 Triple("Thoughts (~thought~)", "~", "#FFB6C1"),
@@ -251,8 +287,8 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                                     selected = isSelected,
                                     onClick = {
                                         if (existing == null) {
-                                            updateDisplaySetting(
-                                                displaySetting.rpStyleRules + RpStyleRule(
+                                            addRuleAnimated(
+                                                RpStyleRule(
                                                     id = kotlin.uuid.Uuid.random().toString(),
                                                     pattern = pat,
                                                     colorHex = hex,
@@ -278,17 +314,22 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            // Rules list
+            // Rules list with smooth enter, reorder, and slide-shrink exit animations
             if (displaySetting.rpStyleRules.isEmpty()) {
-                item {
-                    val isDark = LocalDarkMode.current
+                item(key = "rp_rules_empty") {
                     val cardBg = Color(0xFF000000)
                     val cardShape = RoundedCornerShape(20.dp)
                     val cardBorder = LiquidGlassTokens.SpecularBorderSubtle
                     Card(
                         colors = CardDefaults.cardColors(containerColor = cardBg),
                         shape = cardShape,
-                        modifier = Modifier.border(0.5.dp, cardBorder, cardShape)
+                        modifier = Modifier
+                            .animateItem(
+                                fadeInSpec = tween(220),
+                                fadeOutSpec = tween(180),
+                                placementSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+                            )
+                            .border(0.5.dp, cardBorder, cardShape)
                     ) {
                         Box(
                             modifier = Modifier
@@ -306,49 +347,73 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                 }
             } else {
                 items(displaySetting.rpStyleRules, key = { it.id }) { rule ->
-                    RpStyleRuleItem(
-                        modifier = Modifier.animateItem(placementSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
-                        rule = rule,
-                        onToggle = { enabled ->
-                            updateDisplaySetting(
-                                displaySetting.rpStyleRules.map {
-                                    if (it.id == rule.id) it.copy(enabled = enabled) else it
-                                }
-                            )
-                        },
-                        onEdit = { editingRule = rule },
-                        onDelete = {
-                            updateDisplaySetting(
-                                displaySetting.rpStyleRules.filter { it.id != rule.id }
-                            )
+                    val isBeingRemoved = rule.id in removingRuleIds
+                    val isNewlyAdded = rule.id in recentlyAddedIds
+                    var appeared by remember(rule.id) { mutableStateOf(!isNewlyAdded) }
+                    LaunchedEffect(rule.id, isNewlyAdded) {
+                        if (isNewlyAdded && !appeared) {
+                            appeared = true
                         }
-                    )
+                    }
+                    AnimatedVisibility(
+                        visible = appeared && !isBeingRemoved,
+                        enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = 340f)) +
+                            slideInVertically(spring(dampingRatio = 0.82f, stiffness = 340f)) { -it / 4 } +
+                            fadeIn(tween(220)),
+                        exit = shrinkVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) +
+                            slideOutHorizontally(tween(210)) { it / 3 } +
+                            fadeOut(tween(180)),
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(220),
+                            fadeOutSpec = tween(180),
+                            placementSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+                        ),
+                    ) {
+                        RpStyleRuleItem(
+                            rule = rule,
+                            onToggle = { enabled ->
+                                updateDisplaySetting(
+                                    displaySetting.rpStyleRules.map {
+                                        if (it.id == rule.id) it.copy(enabled = enabled) else it
+                                    }
+                                )
+                            },
+                            onEdit = { editingRule = rule },
+                            onDelete = { removeRuleAnimated(rule.id) }
+                        )
+                    }
                 }
             }
 
             // Preview section
             if (displaySetting.rpStyleRules.isNotEmpty()) {
-                item {
+                item(key = "rp_preview_label") {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = stringResource(R.string.setting_fonts_preview),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
-                        modifier = Modifier.padding(start = 16.dp)
+                        modifier = Modifier
+                            .animateItem(placementSpec = spring(dampingRatio = 0.84f, stiffness = 340f))
+                            .padding(start = 16.dp)
                     )
                 }
-                item {
-                    val isDark = LocalDarkMode.current
+                item(key = "rp_preview_card") {
                     val cardBg = Color(0xFF000000)
                     val cardShape = RoundedCornerShape(20.dp)
                     val cardBorder = LiquidGlassTokens.SpecularBorderSubtle
                     Card(
                         colors = CardDefaults.cardColors(containerColor = cardBg),
                         shape = cardShape,
-                        modifier = Modifier.border(0.5.dp, cardBorder, cardShape)
+                        modifier = Modifier
+                            .animateItem(placementSpec = spring(dampingRatio = 0.84f, stiffness = 340f))
+                            .border(0.5.dp, cardBorder, cardShape)
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 320f))
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             displaySetting.rpStyleRules.filter { it.enabled }.forEach { rule ->
@@ -368,7 +433,11 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                                             .background(color)
                                     )
                                     Text(
-                                        text = stringResource(R.string.setting_rp_example_text, rule.pattern),
+                                        text = if (rule.pattern == "plain") {
+                                            "Plain text example"
+                                        } else {
+                                            stringResource(R.string.setting_rp_example_text, rule.pattern)
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = color
                                     )
@@ -399,7 +468,7 @@ fun SettingRpOptimizationsPage(vm: SettingVM = koinViewModel()) {
                     )
                 } else {
                     // Add new
-                    updateDisplaySetting(displaySetting.rpStyleRules + newRule)
+                    addRuleAnimated(newRule)
                 }
                 showAddDialog = false
                 editingRule = null
@@ -445,7 +514,21 @@ private fun RpStyleRuleItem(
                             .clip(CircleShape)
                             .background(previewColor)
                     )
-                    Text(stringResource(R.string.setting_rp_custom_preview, rule.pattern))
+                    val ruleLabel = when (rule.pattern) {
+                        "plain" -> "Plain Text"
+                        "\"" -> "Quote (\"text\")"
+                        "*" -> "Italic (*text*)"
+                        "**" -> "Bold (**text**)"
+                        "~~" -> "Strikethrough (~~text~~)"
+                        "`" -> "Code (`text`)"
+                        ">" -> "Blockquote (> text)"
+                        "==" -> "Highlight (==text==)"
+                        "++" -> "Underline (++text++)"
+                        "<mark>" -> "Mark (<mark>text</mark>)"
+                        "<u>" -> "Underline (<u>text</u>)"
+                        else -> stringResource(R.string.setting_rp_custom_preview, rule.pattern)
+                    }
+                    Text(ruleLabel)
                 }
             },
             supportingContent = {
@@ -536,6 +619,7 @@ private fun RpStyleRuleDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
+                        Triple("Plain Text (normal)", "plain", "#E5E5EA"),
                         Triple("Actions (*action*)", "*", "#87CEEB"),
                         Triple("Dialogue (\"speech\")", "\"", "#FFD700"),
                         Triple("Thoughts (~thought~)", "~", "#FFB6C1"),
@@ -570,6 +654,7 @@ private fun RpStyleRuleDialog(
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         when (pattern) {
+                            "plain" -> Text("Applies to normal plain text with no formatting symbols")
                             "#", "##", "###", "####", "#####", "######" -> 
                                 Text(stringResource(R.string.setting_rp_heading_level, pattern.length))
                             ">" -> Text(stringResource(R.string.setting_rp_blockquotes))
@@ -605,14 +690,7 @@ private fun RpStyleRuleDialog(
                     label = { Text(stringResource(R.string.setting_rp_color_hex)) },
                     placeholder = { Text("#808080") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = me.lucid.domchat.ui.theme.AppShapes.InputField,
-                            fillColor = Color.Transparent,
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                        ),
+                    modifier = Modifier.fillMaxWidth(),
                     leadingIcon = {
                         val normalized = if (colorHex.startsWith("#")) colorHex else "#$colorHex"
                         val color = try {
@@ -669,48 +747,39 @@ private fun RpStyleRuleDialog(
                 
                 // RGB sliders - always visible for custom color selection
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 8.dp)
                 ) {
-                    // Red slider
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("R", modifier = Modifier.width(20.dp), color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
-                        DomChatSlider(
-                            value = red.toFloat(),
-                            onValueChange = { red = it.toInt(); updateColorFromRgb() },
-                            valueRange = 0f..255f,
-                            activeTrackColorOverride = Color(0xFFFF5252),
-                            thumbColorOverride = Color(0xFFFF5252),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text("$red", modifier = Modifier.width(36.dp), color = if (isDark) Color.White else Color.Unspecified)
-                    }
-                    // Green slider
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("G", modifier = Modifier.width(20.dp), color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)
-                        DomChatSlider(
-                            value = green.toFloat(),
-                            onValueChange = { green = it.toInt(); updateColorFromRgb() },
-                            valueRange = 0f..255f,
-                            activeTrackColorOverride = Color(0xFF4CAF50),
-                            thumbColorOverride = Color(0xFF4CAF50),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text("$green", modifier = Modifier.width(36.dp), color = if (isDark) Color.White else Color.Unspecified)
-                    }
-                    // Blue slider
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("B", modifier = Modifier.width(20.dp), color = Color(0xFF448AFF), fontWeight = FontWeight.Bold)
-                        DomChatSlider(
-                            value = blue.toFloat(),
-                            onValueChange = { blue = it.toInt(); updateColorFromRgb() },
-                            valueRange = 0f..255f,
-                            activeTrackColorOverride = Color(0xFF448AFF),
-                            thumbColorOverride = Color(0xFF448AFF),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text("$blue", modifier = Modifier.width(36.dp), color = if (isDark) Color.White else Color.Unspecified)
-                    }
+                    DomChatSlider(
+                        value = red.toFloat(),
+                        onValueChange = { red = it.toInt(); updateColorFromRgb() },
+                        valueRange = 0f..255f,
+                        activeTrackColorOverride = Color(0xFFFF5252),
+                        thumbColorOverride = Color(0xFFFF5252),
+                        label = "Red",
+                        valueText = "$red",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    DomChatSlider(
+                        value = green.toFloat(),
+                        onValueChange = { green = it.toInt(); updateColorFromRgb() },
+                        valueRange = 0f..255f,
+                        activeTrackColorOverride = Color(0xFF4CAF50),
+                        thumbColorOverride = Color(0xFF4CAF50),
+                        label = "Green",
+                        valueText = "$green",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    DomChatSlider(
+                        value = blue.toFloat(),
+                        onValueChange = { blue = it.toInt(); updateColorFromRgb() },
+                        valueRange = 0f..255f,
+                        activeTrackColorOverride = Color(0xFF448AFF),
+                        thumbColorOverride = Color(0xFF448AFF),
+                        label = "Blue",
+                        valueText = "$blue",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         },

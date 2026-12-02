@@ -56,9 +56,14 @@ fun ShareSheet(
         }
         var currentQrIndex by remember(qrValues) { mutableStateOf(0) }
 
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            haptics.perform(HapticPattern.Pop)
+        }
+
         ModalBottomSheet(
             containerColor = Color(0xFF000000),
             onDismissRequest = {
+                haptics.perform(HapticPattern.Tick)
                 state.dismiss()
             },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

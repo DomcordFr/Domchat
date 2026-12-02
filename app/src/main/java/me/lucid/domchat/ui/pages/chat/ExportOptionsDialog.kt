@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.lucid.domchat.R
+import me.lucid.domchat.ui.hooks.HapticPattern
+import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 
 @Composable
 fun ExportOptionsDialog(
@@ -28,6 +30,7 @@ fun ExportOptionsDialog(
     showLorebooksOption: Boolean,
     onConfirm: (includeMemories: Boolean, includeLorebooks: Boolean) -> Unit
 ) {
+    val haptics = rememberPremiumHaptics()
     var includeMemories by remember { mutableStateOf(showMemoriesOption) }
     var includeLorebooks by remember { mutableStateOf(showLorebooksOption) }
 
@@ -40,13 +43,19 @@ fun ExportOptionsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { includeMemories = !includeMemories }
+                            .clickable {
+                                haptics.perform(HapticPattern.Tick)
+                                includeMemories = !includeMemories
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = includeMemories,
-                            onCheckedChange = { includeMemories = it }
+                            onCheckedChange = {
+                                haptics.perform(HapticPattern.Tick)
+                                includeMemories = it
+                            }
                         )
                         Text(
                             stringResource(R.string.export_include_memories),
@@ -59,13 +68,19 @@ fun ExportOptionsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { includeLorebooks = !includeLorebooks }
+                            .clickable {
+                                haptics.perform(HapticPattern.Tick)
+                                includeLorebooks = !includeLorebooks
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = includeLorebooks,
-                            onCheckedChange = { includeLorebooks = it }
+                            onCheckedChange = {
+                                haptics.perform(HapticPattern.Tick)
+                                includeLorebooks = it
+                            }
                         )
                         Text(
                             stringResource(R.string.export_include_linked_lorebooks),
@@ -83,13 +98,19 @@ fun ExportOptionsDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(includeMemories, includeLorebooks) }
+                onClick = {
+                    haptics.perform(HapticPattern.Pop)
+                    onConfirm(includeMemories, includeLorebooks)
+                }
             ) {
                 Text(stringResource(R.string.export_label))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = {
+                haptics.perform(HapticPattern.Tick)
+                onDismissRequest()
+            }) {
                 Text(stringResource(R.string.cancel))
             }
         }

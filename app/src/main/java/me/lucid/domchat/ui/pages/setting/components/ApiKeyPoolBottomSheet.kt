@@ -164,7 +164,7 @@ fun ApiKeyPoolBottomSheet(
 
                     IconButton(
                         onClick = {
-                            haptics.perform(HapticPattern.Pop)
+                            // Single open haptic is handled by DomChatInWindowBottomSheet inside ApiKeyEditDialog
                             showAddDialog = true
                         }
                     ) {
@@ -423,10 +423,11 @@ private fun ApiKeyCard(
             // 1. Priority Circle (Left)
             Surface(
                 shape = CircleShape,
-                color = when {
-                    hasError -> Color(0xFFFF453A)
-                    !entry.enabled -> MaterialTheme.colorScheme.outlineVariant
-                    else -> Color.White.copy(alpha = 0.65f)
+                color = if (hasError) Color(0xFFFF453A) else Color(0xFF000000),
+                border = when {
+                    hasError -> null
+                    !entry.enabled -> BorderStroke(0.5.dp, me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderSubtle)
+                    else -> BorderStroke(0.5.dp, me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderBrush)
                 },
                 modifier = Modifier.size(28.dp)
             ) {
@@ -440,8 +441,8 @@ private fun ApiKeyCard(
                         fontWeight = FontWeight.Bold,
                         color = when {
                             hasError -> MaterialTheme.colorScheme.onError
-                            !entry.enabled -> Color.White.copy(alpha = 0.65f)
-                            else -> Color.Black
+                            !entry.enabled -> Color.White.copy(alpha = 0.55f)
+                            else -> Color.White
                         }
                     )
                 }

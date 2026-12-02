@@ -1,52 +1,72 @@
 package me.lucid.domchat.ui.pages.assistant.detail
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.mutableIntStateOf
+import me.lucid.domchat.ui.motion.ExpandableContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import me.lucid.domchat.ui.modifier.domChatCardContainerColor
-import me.lucid.domchat.ui.theme.LocalDarkMode
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import me.lucid.ai.provider.CustomBody
 import me.lucid.ai.provider.CustomHeader
-import me.lucid.highlight.LocalHighlighter
 import me.lucid.domchat.R
 import me.lucid.domchat.ui.components.richtext.rememberHighlightCodeVisualTransformation
-import androidx.compose.ui.text.font.FontFamily
-import me.lucid.domchat.ui.theme.LocalDarkMode
+import me.lucid.domchat.ui.hooks.HapticPattern
+import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
+import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.theme.appFieldColors
+
+private val PropertyPureBlack = Color(0xFF000000)
+private val PropertyDeleteRedSolid = Color(0xFFE53935)
+private val PropertyBtnShape = RoundedCornerShape(12.dp)
+private val PropertyCardBorder = Brush.verticalGradient(
+    listOf(
+        Color.White.copy(alpha = 0.22f),
+        Color.White.copy(alpha = 0.06f),
+        Color.White.copy(alpha = 0.02f),
+    )
+)
 
 private val jsonLenient = Json {
     ignoreUnknownKeys = true
@@ -56,38 +76,92 @@ private val jsonLenient = Json {
 
 @Composable
 fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) -> Unit) {
-    val isDark = LocalDarkMode.current
-    val cardShape = RoundedCornerShape(18.dp)
+    val haptics = rememberPremiumHaptics()
+    val cardShape = RoundedCornerShape(16.dp)
     val inputShape = RoundedCornerShape(12.dp)
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (isDark) 0.22f else 0.12f),
-            Color.White.copy(alpha = if (isDark) 0.06f else 0.03f)
-        )
-    )
+    var lastAddedHeaderCount by remember { mutableIntStateOf(-1) }
 
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.90f, stiffness = 155f))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(stringResource(R.string.assistant_page_custom_headers))
-        Spacer(Modifier.height(8.dp))
+        PropertySectionHeader(
+            title = stringResource(R.string.assistant_page_custom_headers),
+            subtitle = "Sent as HTTP headers on API requests",
+            count = headers.size,
+            addLabel = stringResource(R.string.assistant_page_add_header),
+            onAdd = {
+                haptics.perform(HapticPattern.Pop)
+                lastAddedHeaderCount = headers.size + 1
+                onUpdate(headers + CustomHeader("", ""))
+            },
+        )
 
-        headers.forEachIndexed { index, header ->
-            var headerName by remember(header.name) { mutableStateOf(header.name) }
-            var headerValue by remember(header.value) { mutableStateOf(header.value) }
+        if (headers.isEmpty()) {
+            PropertyEmptyBox("No custom headers added.")
+        } else {
+            headers.forEachIndexed { index, header ->
+                val isFresh = index == headers.lastIndex && headers.size == lastAddedHeaderCount
+                var revealed by remember(index, headers.size) { mutableStateOf(!isFresh) }
+                LaunchedEffect(isFresh) {
+                    if (isFresh && !revealed) {
+                        delay(24)
+                        revealed = true
+                    }
+                }
+                var headerName by remember(index, headers.size) { mutableStateOf(header.name) }
+                var headerValue by remember(index, headers.size) { mutableStateOf(header.value) }
+                LaunchedEffect(header.name, header.value) {
+                    if (headerName.trim() != header.name) headerName = header.name
+                    if (headerValue.trim() != header.value) headerValue = header.value
+                }
 
-            Card(
-                shape = cardShape,
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF000000)),
-                border = BorderStroke(0.5.dp, borderBrush)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(12.dp),
+                ExpandableContent(visible = revealed) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardShape,
+                    colors = CardDefaults.cardColors(containerColor = PropertyPureBlack),
+                    border = BorderStroke(0.5.dp, PropertyCardBorder),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = headerName.trim().ifBlank { "Header #${index + 1}" },
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = if (headerName.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                                color = Color.White.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            PropertyRedDeleteButton(
+                                contentDescription = stringResource(R.string.assistant_page_delete_header),
+                                onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    val updatedHeaders = headers.toMutableList()
+                                    updatedHeaders.removeAt(index)
+                                    onUpdate(updatedHeaders)
+                                },
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
                         OutlinedTextField(
                             value = headerName,
                             onValueChange = {
@@ -97,66 +171,34 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
                                 onUpdate(updatedHeaders)
                             },
                             label = { Text(stringResource(R.string.assistant_page_header_name)) },
+                            placeholder = { Text("e.g. X-Title") },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.merge(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth(),
                             shape = inputShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
-                                unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.02f),
-                                focusedBorderColor = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.35f),
-                                unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.12f),
-                            )
+                            colors = appFieldColors(),
                         )
-                        Spacer(Modifier.height(8.dp))
+
                         OutlinedTextField(
                             value = headerValue,
                             onValueChange = {
                                 headerValue = it
                                 val updatedHeaders = headers.toMutableList()
-                                updatedHeaders[index] =
-                                    updatedHeaders[index].copy(value = it.trim())
+                                updatedHeaders[index] = updatedHeaders[index].copy(value = it.trim())
                                 onUpdate(updatedHeaders)
                             },
                             label = { Text(stringResource(R.string.assistant_page_header_value)) },
+                            placeholder = { Text("Header value") },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.merge(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth(),
                             shape = inputShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
-                                unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.02f),
-                                focusedBorderColor = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.35f),
-                                unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.12f),
-                            )
-                        )
-                    }
-                    IconButton(onClick = {
-                        val updatedHeaders = headers.toMutableList()
-                        updatedHeaders.removeAt(index)
-                        onUpdate(updatedHeaders)
-                    }) {
-                        Icon(
-                            Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.assistant_page_delete_header)
+                            colors = appFieldColors(),
                         )
                     }
                 }
+                }
             }
-        }
-
-        Button(
-            onClick = {
-                val updatedHeaders = headers.toMutableList()
-                updatedHeaders.add(CustomHeader("", ""))
-                onUpdate(updatedHeaders)
-            },
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (isDark) Color.White else Color.Black,
-                contentColor = if (isDark) Color.Black else Color.White
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.assistant_page_add_header))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.assistant_page_add_header))
         }
     }
 }
@@ -164,41 +206,91 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
 @Composable
 fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) -> Unit) {
     val context = LocalContext.current
-    val isDark = LocalDarkMode.current
-    val cardShape = RoundedCornerShape(18.dp)
+    val haptics = rememberPremiumHaptics()
+    val cardShape = RoundedCornerShape(16.dp)
     val inputShape = RoundedCornerShape(12.dp)
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (isDark) 0.22f else 0.12f),
-            Color.White.copy(alpha = if (isDark) 0.06f else 0.03f)
-        )
-    )
+    var lastAddedBodyCount by remember { mutableIntStateOf(-1) }
 
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.90f, stiffness = 155f))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(stringResource(R.string.assistant_page_custom_bodies))
-        Spacer(Modifier.height(8.dp))
+        PropertySectionHeader(
+            title = stringResource(R.string.assistant_page_custom_bodies),
+            subtitle = "Merged into the JSON request payload",
+            count = customBodies.size,
+            addLabel = stringResource(R.string.assistant_page_add_body),
+            onAdd = {
+                haptics.perform(HapticPattern.Pop)
+                lastAddedBodyCount = customBodies.size + 1
+                onUpdate(customBodies + CustomBody("", JsonPrimitive("")))
+            },
+        )
 
-        customBodies.forEachIndexed { index, body ->
-            var bodyKey by remember(body.key) { mutableStateOf(body.key) }
-            var bodyValueString by remember(body.value) {
-                mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
-            }
-            var jsonParseError by remember { mutableStateOf<String?>(null) }
+        if (customBodies.isEmpty()) {
+            PropertyEmptyBox("No custom body parameters added.")
+        } else {
+            customBodies.forEachIndexed { index, body ->
+                val isFresh = index == customBodies.lastIndex && customBodies.size == lastAddedBodyCount
+                var revealed by remember(index, customBodies.size) { mutableStateOf(!isFresh) }
+                LaunchedEffect(isFresh) {
+                    if (isFresh && !revealed) {
+                        delay(24)
+                        revealed = true
+                    }
+                }
+                var bodyKey by remember(index, customBodies.size) { mutableStateOf(body.key) }
+                var bodyValueString by remember(index, customBodies.size) {
+                    mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
+                }
+                var jsonParseError by remember(index, customBodies.size) { mutableStateOf<String?>(null) }
 
-            Card(
-                shape = cardShape,
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF000000)),
-                border = BorderStroke(0.5.dp, borderBrush)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(12.dp)
+                ExpandableContent(visible = revealed) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardShape,
+                    colors = CardDefaults.cardColors(containerColor = PropertyPureBlack),
+                    border = BorderStroke(0.5.dp, PropertyCardBorder),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = bodyKey.trim().ifBlank { "Parameter #${index + 1}" },
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = if (bodyKey.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                                color = Color.White.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            PropertyRedDeleteButton(
+                                contentDescription = stringResource(R.string.assistant_page_delete_body),
+                                onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    val updatedBodies = customBodies.toMutableList()
+                                    updatedBodies.removeAt(index)
+                                    onUpdate(updatedBodies)
+                                },
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
                         OutlinedTextField(
                             value = bodyKey,
                             onValueChange = {
@@ -208,16 +300,14 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                                 onUpdate(updatedBodies)
                             },
                             label = { Text(stringResource(R.string.assistant_page_body_key)) },
+                            placeholder = { Text("e.g. provider or seed") },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.merge(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth(),
                             shape = inputShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
-                                unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.02f),
-                                focusedBorderColor = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.35f),
-                                unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.12f),
-                            )
+                            colors = appFieldColors(),
                         )
-                        Spacer(Modifier.height(8.dp))
+
                         OutlinedTextField(
                             value = bodyValueString,
                             onValueChange = { newString ->
@@ -225,70 +315,168 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                                 try {
                                     val newJsonValue = jsonLenient.parseToJsonElement(newString)
                                     val updatedBodies = customBodies.toMutableList()
-                                    updatedBodies[index] =
-                                        updatedBodies[index].copy(value = newJsonValue)
+                                    updatedBodies[index] = updatedBodies[index].copy(value = newJsonValue)
                                     onUpdate(updatedBodies)
-                                    jsonParseError = null // Clear error on successful parse
-                                } catch (e: Exception) { // Catching general Exception, JsonException is common here
-                                    jsonParseError =
-                                        context.getString(
-                                            R.string.assistant_page_invalid_json,
-                                            e.message?.take(100) ?: ""
-                                        ) // Truncate for very long messages
+                                    jsonParseError = null
+                                } catch (e: Exception) {
+                                    jsonParseError = context.getString(
+                                        R.string.assistant_page_invalid_json,
+                                        e.message?.take(100) ?: ""
+                                    )
                                 }
                             },
                             label = { Text(stringResource(R.string.assistant_page_body_value)) },
                             modifier = Modifier.fillMaxWidth(),
                             isError = jsonParseError != null,
-                            supportingText = {
-                                jsonParseError?.let { Text(it) }
-                            },
-                            minLines = 3,
-                            maxLines = 5,
+                            supportingText = if (jsonParseError != null) {
+                                { Text(jsonParseError!!, color = PropertyDeleteRedSolid, fontSize = 11.sp, lineHeight = 14.sp) }
+                            } else null,
+                            minLines = 2,
+                            maxLines = 6,
                             visualTransformation = rememberHighlightCodeVisualTransformation(
                                 language = "json",
                                 code = bodyValueString
                             ),
                             textStyle = LocalTextStyle.current.merge(fontFamily = FontFamily.Monospace),
                             shape = inputShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
-                                unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.02f),
-                                focusedBorderColor = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.35f),
-                                unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.12f),
-                            )
+                            colors = appFieldColors(),
                         )
                     }
-                    IconButton(onClick = {
-                        val updatedBodies = customBodies.toMutableList()
-                        updatedBodies.removeAt(index)
-                        onUpdate(updatedBodies)
-                    }) {
-                        Icon(
-                            Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.assistant_page_delete_body)
+                }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropertySectionHeader(
+    title: String,
+    subtitle: String,
+    count: Int,
+    addLabel: String,
+    onAdd: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (count > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PropertyPureBlack,
+                        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+                    ) {
+                        Text(
+                            text = "$count",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
             }
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                color = Color.White.copy(alpha = 0.62f),
+            )
         }
-
-        Button(
-            onClick = {
-                val updatedBodies = customBodies.toMutableList()
-                updatedBodies.add(CustomBody("", JsonPrimitive("")))
-                onUpdate(updatedBodies)
-            },
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (isDark) Color.White else Color.Black,
-                contentColor = if (isDark) Color.Black else Color.White
-            ),
-            modifier = Modifier.fillMaxWidth()
+        Spacer(Modifier.width(10.dp))
+        Surface(
+            onClick = onAdd,
+            shape = PropertyBtnShape,
+            color = PropertyPureBlack,
+            border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.assistant_page_add_body))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.assistant_page_add_body))
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = addLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = "Add",
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropertyEmptyBox(message: String) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = PropertyPureBlack,
+        border = BorderStroke(0.5.dp, PropertyCardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = message,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = Color.White.copy(alpha = 0.56f),
+            modifier = Modifier.padding(14.dp),
+        )
+    }
+}
+
+@Composable
+private fun PropertyRedDeleteButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = PropertyBtnShape,
+        color = PropertyDeleteRedSolid,
+        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Delete,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = "Delete",
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

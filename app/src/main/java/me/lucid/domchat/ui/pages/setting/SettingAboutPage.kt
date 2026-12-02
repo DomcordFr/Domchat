@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -177,7 +178,24 @@ fun SettingAboutPage(settingVm: SettingVM = koinViewModel()) {
                     )
                 },
                 extraProjectContent = {
-                    // 1. Check for Updates switch card (full multiline description)
+                    // 1. Privacy toggle to disable JanitorAI Hub & backend connections
+                    DomChatAboutItem(
+                        icon = Icons.Rounded.Security,
+                        title = "JanitorAI Hub & Backend",
+                        subtitle = "Allow DomChat to connect to our backend for JanitorAI Hub and creator lookups.",
+                        subtitleMaxLines = Int.MAX_VALUE,
+                        darkTheme = LocalDarkMode.current,
+                        trailingContent = {
+                            HapticSwitch(
+                                checked = settings.displaySetting.enableJanitorHub,
+                                onCheckedChange = { checked ->
+                                    settingVm.updateDisplaySetting(settings.displaySetting.copy(enableJanitorHub = checked))
+                                }
+                            )
+                        }
+                    )
+
+                    // 2. Check for Updates switch card (full multiline description)
                     DomChatAboutItem(
                         icon = Icons.Rounded.Refresh,
                         title = stringResource(R.string.setting_display_check_updates_title),

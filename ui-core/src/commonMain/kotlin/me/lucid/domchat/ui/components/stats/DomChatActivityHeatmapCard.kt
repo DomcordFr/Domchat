@@ -1,5 +1,7 @@
 package me.lucid.domchat.ui.components.stats
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 
 import androidx.compose.foundation.background
@@ -26,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +37,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -241,9 +249,31 @@ fun DomChatActivityHeatmapCard(
                     }
                 }
 
+                val canScrollLeft by remember(scrollState) {
+                    derivedStateOf { scrollState.canScrollBackward }
+                }
+                val canScrollRight by remember(scrollState) {
+                    derivedStateOf { scrollState.maxValue != Int.MAX_VALUE && scrollState.canScrollForward }
+                }
+                val leftEdgeFade by animateFloatAsState(
+                    targetValue = if (canScrollLeft) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "heatmap_left_fade",
+                )
+                val rightEdgeFade by animateFloatAsState(
+                    targetValue = if (canScrollRight) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "heatmap_right_fade",
+                )
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .fadeHeatmapHorizontalEdges(
+                            leftProgress = { leftEdgeFade },
+                            rightProgress = { rightEdgeFade },
+                            fadeWidthDp = 28.dp,
+                        )
                         .horizontalScroll(scrollState)
                         .padding(end = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(cellSpacing),
@@ -251,6 +281,7 @@ fun DomChatActivityHeatmapCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(monthSpacing)) {
                         layout.months.forEach { month ->
                             val isSelected = month.month == selectedMonth
+                            val monthBadgeShape = RoundedCornerShape(999.dp)
                             Box(
                                 modifier = Modifier
                                     .width(
@@ -268,9 +299,26 @@ fun DomChatActivityHeatmapCard(
                                 Box(
                                     modifier = Modifier
                                         .wrapContentWidth(unbounded = true, align = Alignment.Start)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(monthBadgeShape)
                                         .background(
-                                            if (isSelected) contentColor.copy(alpha = 0.12f) else Color.Transparent,
+                                            if (isSelected) Color(0xFF000000) else Color.Transparent,
+                                        )
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(
+                                                    width = 0.5.dp,
+                                                    brush = Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.White.copy(alpha = 0.22f),
+                                                            Color.White.copy(alpha = 0.06f),
+                                                            Color.Transparent,
+                                                        ),
+                                                    ),
+                                                    shape = monthBadgeShape,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
                                         )
                                         .padding(horizontal = 8.dp, vertical = 2.dp),
                                 ) {
@@ -278,7 +326,7 @@ fun DomChatActivityHeatmapCard(
                                         text = monthName(month.month, true),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) contentColor else contentColor.copy(alpha = 0.55f),
+                                        color = if (isSelected) Color.White else contentColor.copy(alpha = 0.55f),
                                     )
                                 }
                             }
@@ -408,6 +456,50 @@ fun DomChatActivityHeatmapCard(
                 )
             }
         }
+    }
+}
+
+private fun Modifier.fadeHeatmapHorizontalEdges(
+    leftProgress: () -> Float,
+    rightProgress: () -> Float,
+    fadeWidthDp: Dp = 28.dp,
+): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithContent {
+    drawContent()
+    val l = leftProgress().coerceIn(0f, 1f)
+    val r = rightProgress().coerceIn(0f, 1f)
+    if (l <= 0.005f && r <= 0.005f) return@drawWithContent
+    val fadePx = fadeWidthDp.toPx().coerceAtMost(size.width * 0.45f).coerceAtLeast(1f)
+    if (l > 0.005f) {
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color.Black.copy(alpha = 1f - l),
+                0.35f to Color.Black.copy(alpha = (1f - l * 0.72f).coerceIn(0f, 1f)),
+                0.7f to Color.Black.copy(alpha = (1f - l * 0.28f).coerceIn(0f, 1f)),
+                1f to Color.Black,
+                startX = 0f,
+                endX = fadePx,
+            ),
+            topLeft = Offset.Zero,
+            size = Size(fadePx, size.height),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+    if (r > 0.005f) {
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color.Black,
+                0.3f to Color.Black.copy(alpha = (1f - r * 0.28f).coerceIn(0f, 1f)),
+                0.65f to Color.Black.copy(alpha = (1f - r * 0.72f).coerceIn(0f, 1f)),
+                1f to Color.Black.copy(alpha = 1f - r),
+                startX = size.width - fadePx,
+                endX = size.width,
+            ),
+            topLeft = Offset(size.width - fadePx, 0f),
+            size = Size(fadePx, size.height),
+            blendMode = BlendMode.DstIn,
+        )
     }
 }
 

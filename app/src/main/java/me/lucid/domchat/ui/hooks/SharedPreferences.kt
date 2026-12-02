@@ -14,6 +14,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 
 @Composable
@@ -127,13 +129,20 @@ fun SharedPreferences.getBooleanFlowForKey(keyForBoolean: String, defaultValue: 
     }.buffer(Channel.UNLIMITED) // so trySend never fails
 
 /**
- * Font settings hook - retrieves font settings from display settings
+ * Font settings hook - retrieves font settings from display settings without Frame-1/Frame-2 dummy flash
+ * or recomposing on unrelated Settings changes.
  */
 @Composable
 fun rememberFontSettings(): me.lucid.domchat.data.datastore.FontSettings {
     val settingsStore: me.lucid.domchat.data.datastore.SettingsStore = org.koin.compose.koinInject()
-    val settings by settingsStore.settingsFlow.collectAsState(initial = me.lucid.domchat.data.datastore.Settings.dummy())
-    return settings.displaySetting.fontSettings
+    val initialFonts = remember(settingsStore) { settingsStore.settingsFlow.value.displaySetting.fontSettings }
+    val fontFlow = remember(settingsStore) {
+        settingsStore.settingsFlow
+            .map { it.displaySetting.fontSettings }
+            .distinctUntilChanged()
+    }
+    val fontSettings by fontFlow.collectAsState(initial = initialFonts)
+    return fontSettings
 }
 
 

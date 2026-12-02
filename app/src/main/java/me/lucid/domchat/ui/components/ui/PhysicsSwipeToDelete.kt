@@ -131,11 +131,15 @@ fun PhysicsSwipeToDelete(
         }
     }
     
-    // Report drag progress for neighbor coordination
-    LaunchedEffect(offsetX.value, isUnlocked, isDragging) {
-        if (isDragging && !isUnlocked) {
-            onDragProgress?.invoke(offsetX.value, isUnlocked)
-        }
+    // Report drag progress via snapshotFlow so coroutines don't restart on every drag pixel
+    val latestOnDragProgress by androidx.compose.runtime.rememberUpdatedState(onDragProgress)
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { Triple(offsetX.value, isDragging, isUnlocked) }
+            .collect { (ox, dragging, unlocked) ->
+                if (dragging && !unlocked) {
+                    latestOnDragProgress?.invoke(ox, unlocked)
+                }
+            }
     }
     
     // Animate neighbor offset with spring
@@ -268,7 +272,7 @@ fun PhysicsSwipeToDelete(
                     Icon(
                         Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = Color(0xFFFF3B30),
                         modifier = Modifier.size(22.dp)
                     )
                 }

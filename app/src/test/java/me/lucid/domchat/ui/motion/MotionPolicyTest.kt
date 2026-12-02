@@ -12,8 +12,8 @@ import org.junit.Test
 
 class MotionPolicyTest {
     @Test
-    fun chatAndMenuUseTopLevelFade() {
-        assertTrue(
+    fun chatAndMenuUseHierarchicalSlide() {
+        assertFalse(
             shouldUseTopLevelFade(
                 initialRoute = "$CHAT_ROUTE_BASE/{id}",
                 targetRoute = MENU_ROUTE

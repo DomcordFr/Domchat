@@ -69,6 +69,7 @@ import me.lucid.domchat.R
 import me.lucid.domchat.data.sync.BackupContentOption
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.ui.DomChatDestructiveConfirmDialog
 import me.lucid.domchat.ui.context.LocalToaster
 import me.lucid.domchat.ui.pages.setting.components.SettingGroupItem
@@ -353,8 +354,12 @@ fun BackupPage(
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { contentPadding ->
+        val backupListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = backupListState,
+            modifier = Modifier
+                .fillMaxSize()
+                .settingsEdgeBlur(listState = backupListState, topInsetDp = contentPadding.calculateTopPadding()),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

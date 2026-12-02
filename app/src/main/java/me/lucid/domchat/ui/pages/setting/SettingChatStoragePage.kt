@@ -2,6 +2,7 @@
 
 package me.lucid.domchat.ui.pages.setting
 
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -1062,31 +1063,47 @@ private fun AppStorageHeroCard(
             }
             AnimatedVisibility(
                 visible = !snapshot.isScanning,
-                enter = fadeIn(tween(300)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = 300f)),
-                exit = fadeOut(tween(200)) + shrinkVertically(spring(dampingRatio = 0.85f, stiffness = 300f))
+                enter = fadeIn(tween(420)) + expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 145f),
+                ),
+                exit = fadeOut(tween(280)) + shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 175f),
+                )
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StorageStatPill(
-                        text = stringResource(
-                            R.string.setting_chat_storage_stat_app,
-                            snapshot.appBytes.fileSizeToString()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StorageStatPill(
+                            text = stringResource(
+                                R.string.setting_chat_storage_stat_app,
+                                snapshot.appBytes.fileSizeToString()
+                            ),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                    )
-                    StorageStatPill(
-                        text = stringResource(
-                            R.string.setting_chat_storage_stat_data,
-                            snapshot.dataBytes.fileSizeToString()
+                        StorageStatPill(
+                            text = stringResource(
+                                R.string.setting_chat_storage_stat_data,
+                                snapshot.dataBytes.fileSizeToString()
+                            ),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                    )
-                    StorageStatPill(
-                        text = stringResource(
-                            R.string.setting_chat_storage_stat_cache,
-                            snapshot.cacheBytes.fileSizeToString()
+                        StorageStatPill(
+                            text = stringResource(
+                                R.string.setting_chat_storage_stat_cache,
+                                snapshot.cacheBytes.fileSizeToString()
+                            ),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                    )
+                    }
                     if (chatSummary.overview.duplicateSizeBytes > 0L) {
                         StorageStatPill(
                             text = stringResource(
@@ -1105,8 +1122,10 @@ private fun AppStorageHeroCard(
 @Composable
 private fun StorageStatPill(
     text: String,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
+        modifier = modifier,
         shape = CircleShape,
         color = Color(0xFF000000),
         contentColor = if (LocalDarkMode.current) Color.White else Color(0xFFFFFFFF),
@@ -1114,9 +1133,12 @@ private fun StorageStatPill(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             color = Color(0xFFFFFFFF),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
         )
     }
 }
@@ -1187,24 +1209,23 @@ private fun ResolutionSliderCard(
         subtitle = stringResource(R.string.setting_chat_storage_image_resolution_desc),
         icon = { Icon(Icons.Rounded.PhotoSizeSelectLarge, null) },
     ) {
-        Text(
-            text = selectedValue?.let {
-                stringResource(R.string.setting_chat_storage_px_long_edge, it)
-            } ?: stringResource(R.string.setting_chat_storage_original_size),
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-        )
+        val previewResolution = RESOLUTION_OPTIONS[sliderValue.roundToInt().coerceIn(0, RESOLUTION_OPTIONS.lastIndex)]
+        val resolutionText = previewResolution?.let {
+            stringResource(R.string.setting_chat_storage_px_long_edge, it)
+        } ?: stringResource(R.string.setting_chat_storage_original_size)
         DomChatSlider(
             value = sliderValue,
             onValueChange = { sliderValue = it },
             onValueChangeFinished = {
                 haptics.perform(HapticPattern.Pop)
                 onValueChange(
-                    RESOLUTION_OPTIONS[sliderValue.toInt().coerceIn(0, RESOLUTION_OPTIONS.lastIndex)]
+                    RESOLUTION_OPTIONS[sliderValue.roundToInt().coerceIn(0, RESOLUTION_OPTIONS.lastIndex)]
                 )
             },
             valueRange = 0f..(RESOLUTION_OPTIONS.lastIndex.toFloat()),
             steps = RESOLUTION_OPTIONS.lastIndex - 1,
+            label = "Max Long Edge",
+            valueText = resolutionText,
         )
     }
 }
@@ -1223,24 +1244,23 @@ private fun AutoDeleteSliderCard(
         subtitle = stringResource(R.string.setting_chat_storage_delete_old_images_desc),
         icon = { Icon(Icons.Rounded.Schedule, null) },
     ) {
-        Text(
-            text = selectedValue?.let {
-                stringResource(R.string.setting_chat_storage_days_value, it)
-            } ?: stringResource(R.string.setting_chat_storage_never),
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-        )
+        val previewDays = AUTO_DELETE_OPTIONS[sliderValue.roundToInt().coerceIn(0, AUTO_DELETE_OPTIONS.lastIndex)]
+        val daysText = previewDays?.let {
+            stringResource(R.string.setting_chat_storage_days_value, it)
+        } ?: stringResource(R.string.setting_chat_storage_never)
         DomChatSlider(
             value = sliderValue,
             onValueChange = { sliderValue = it },
             onValueChangeFinished = {
                 haptics.perform(HapticPattern.Pop)
                 onValueChange(
-                    AUTO_DELETE_OPTIONS[sliderValue.toInt().coerceIn(0, AUTO_DELETE_OPTIONS.lastIndex)]
+                    AUTO_DELETE_OPTIONS[sliderValue.roundToInt().coerceIn(0, AUTO_DELETE_OPTIONS.lastIndex)]
                 )
             },
             valueRange = 0f..(AUTO_DELETE_OPTIONS.lastIndex.toFloat()),
             steps = AUTO_DELETE_OPTIONS.lastIndex - 1,
+            label = "Retention",
+            valueText = daysText,
         )
     }
 }

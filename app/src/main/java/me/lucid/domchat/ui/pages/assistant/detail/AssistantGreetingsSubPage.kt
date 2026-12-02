@@ -3,6 +3,8 @@ package me.lucid.domchat.ui.pages.assistant.detail
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -62,6 +64,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +76,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -333,29 +340,56 @@ fun AssistantGreetingsSubPage(
                 }
             }
         } else if (selectedIndex in intros.indices) {
-            AnimatedContent(
-                targetState = selectedIndex,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { if (targetState > initialState) it / 6 else -it / 6 }) togetherWith
-                        (fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { if (targetState > initialState) -it / 6 else it / 6 })
-                },
-                label = "greeting_editor_transition"
-            ) { targetIndex ->
-                if (targetIndex in intros.indices) {
-                    val currentIntro = intros[targetIndex]
-                    DomChatMarkdownEditor(
-                        value = currentIntro,
-                        onValueChange = { newValue ->
-                            val updatedIntros = intros.toMutableList()
-                            updatedIntros[targetIndex] = newValue
-                            updateIntros(updatedIntros, labels)
-                        },
-                        placeholder = "Write your character's opening greeting, action, and dialogue in Markdown...",
-                        minLines = 14,
-                        showMacros = true,
-                        allowImageEmbed = true
-                    )
+            // Single persistent DomChatMarkdownEditor with GPU-only directional cross-slide
+            // avoids dual-editor composition & ActivityResultLauncher re-registration stutter!
+            var displayedIndex by remember(intros.size) { mutableIntStateOf(selectedIndex) }
+            var prevGreetingIndex by remember(intros.size) { mutableIntStateOf(selectedIndex) }
+            val slideOffsetX = remember { Animatable(0f) }
+            val slideAlpha = remember { Animatable(1f) }
+            val slideDistPx = with(LocalDensity.current) { 36.dp.toPx() }
+
+            LaunchedEffect(selectedIndex) {
+                if (selectedIndex == displayedIndex) return@LaunchedEffect
+                val dir = if (selectedIndex >= prevGreetingIndex) 1f else -1f
+                prevGreetingIndex = selectedIndex
+                slideAlpha.animateTo(0f, tween(130, easing = FastOutSlowInEasing))
+                displayedIndex = selectedIndex
+                slideOffsetX.snapTo(dir * slideDistPx)
+                coroutineScope {
+                    launch {
+                        slideOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 220f))
+                    }
+                    launch {
+                        slideAlpha.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+                    }
                 }
+            }
+
+            val activeIdx = displayedIndex.coerceIn(0, intros.lastIndex)
+            val currentIntro = intros[activeIdx]
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationX = slideOffsetX.value
+                        alpha = slideAlpha.value
+                    }
+            ) {
+                DomChatMarkdownEditor(
+                    value = currentIntro,
+                    stateKey = activeIdx,
+                    onValueChange = { newValue ->
+                        val updatedIntros = intros.toMutableList()
+                        if (activeIdx in updatedIntros.indices) {
+                            updatedIntros[activeIdx] = newValue
+                            updateIntros(updatedIntros, labels)
+                        }
+                    },
+                    placeholder = "Write your character's opening greeting, action, and dialogue in Markdown...",
+                    minLines = 14,
+                    showMacros = true,
+                    allowImageEmbed = true
+                )
             }
         }
 
@@ -444,6 +478,7 @@ fun AssistantGreetingsSubPage(
                                     fillColor = Color.Transparent,
                                 ),
                             singleLine = true,
+                            keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                             placeholder = { Text("Greeting name", color = Color.White.copy(alpha = 0.5f)) },
                             shape = inputShape,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -592,6 +627,7 @@ fun AssistantGreetingsSubPage(
                                             fillColor = Color.Transparent,
                                         ),
                                     singleLine = true,
+                                    keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                     placeholder = { Text("Initial message name", color = Color.White.copy(alpha = 0.5f)) },
                                     shape = inputShape,
                                     colors = OutlinedTextFieldDefaults.colors(

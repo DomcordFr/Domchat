@@ -230,6 +230,7 @@ fun AssistantMemorySettings(
                     value = memory.content,
                     onValueChange = { update(memory.copy(content = it)) },
                     label = { Text(stringResource(R.string.assistant_page_manage_memory_title)) },
+                    keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                     minLines = 1,
                     maxLines = 8
                 )
@@ -689,20 +690,6 @@ private fun RagSettingsCard(
                 var threshold by remember(assistant.ragSimilarityThreshold) {
                     mutableFloatStateOf(assistant.ragSimilarityThreshold)
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        stringResource(R.string.assistant_memory_similarity_threshold),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = String.format("%.2f", threshold),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
                 DomChatSlider(
                     value = threshold,
                     onValueChange = { newValue ->
@@ -711,10 +698,13 @@ private fun RagSettingsCard(
                     },
                     valueRange = 0f..1f,
                     steps = 19,
-                    modifier = Modifier.padding(top = 8.dp)
+                    label = stringResource(R.string.assistant_memory_similarity_threshold),
+                    valueText = String.format("%.2f", threshold),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
@@ -753,34 +743,22 @@ private fun ConsolidationSettingsCard(
             shape = RoundedCornerShape(10.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        stringResource(R.string.assistant_memory_consolidation_delay_label),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.assistant_memory_consolidation_delay_value,
-                            assistant.consolidationDelayMinutes
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.assistant_memory_consolidation_delay_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 DomChatSlider(
                     value = assistant.consolidationDelayMinutes.toFloat(),
                     onValueChange = { onUpdateAssistant(assistant.copy(consolidationDelayMinutes = it.toInt())) },
                     valueRange = 0f..240f,
                     steps = 23,
-                    modifier = Modifier.padding(top = 8.dp)
+                    label = stringResource(R.string.assistant_memory_consolidation_delay_label),
+                    valueText = stringResource(
+                        R.string.assistant_memory_consolidation_delay_value,
+                        assistant.consolidationDelayMinutes
+                    ),
+                )
+                Text(
+                    text = stringResource(R.string.assistant_memory_consolidation_delay_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
         }

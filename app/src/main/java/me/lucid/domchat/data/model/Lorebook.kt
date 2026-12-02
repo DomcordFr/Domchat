@@ -20,6 +20,28 @@ enum class LorebookActivationType {
     RAG          // Inject based on semantic similarity (requires embedding)
 }
 
+@Serializable
+enum class LorebookSelectiveLogic {
+    @SerialName("and_any")
+    AND_ANY,     // ST 0: Primary + at least one secondary key
+    @SerialName("not_all")
+    NOT_ALL,     // ST 1: Primary + NOT all secondary keys present
+    @SerialName("not_any")
+    NOT_ANY,     // ST 2: Primary + NONE of the secondary keys present
+    @SerialName("and_all")
+    AND_ALL,     // ST 3: Primary + ALL secondary keys present
+}
+
+@Serializable
+enum class LorebookEntryRole {
+    @SerialName("system")
+    SYSTEM,
+    @SerialName("user")
+    USER,
+    @SerialName("assistant")
+    ASSISTANT,
+}
+
 /**
  * A single entry in a lorebook.
  * Each entry has its own activation rules and injection settings.
@@ -31,15 +53,29 @@ data class LorebookEntry(
     val prompt: String = "",
     val enabled: Boolean = true,
     val injectionPosition: InjectionPosition = InjectionPosition.AFTER_SYSTEM,
-    val depth: Int = 0,  // Only used when injectionPosition is AT_DEPTH
+    val depth: Int = 4,  // Used when injectionPosition is AT_DEPTH
+    val role: LorebookEntryRole = LorebookEntryRole.SYSTEM,
+    val insertionOrder: Int = 100,
     
     // Activation settings
     val activationType: LorebookActivationType = LorebookActivationType.KEYWORDS,
-    val keywords: List<String> = emptyList(),  // Keywords that trigger this entry
+    val keywords: List<String> = emptyList(),  // Primary keywords that trigger this entry
+    val secondaryKeywords: List<String> = emptyList(),  // Secondary filter keywords
+    val selectiveLogic: LorebookSelectiveLogic = LorebookSelectiveLogic.AND_ANY,
     val caseSensitive: Boolean = false,
+    val matchWholeWords: Boolean = false,
     val useRegex: Boolean = false,
     val scanDepth: Int = 10,  // How many recent messages to scan for keywords/RAG
     val tokenBudget: Int = 1000, // Maximum tokens allocated for this entry (0 = unlimited)
+
+    // SillyTavern timing, probability, and recursion controls
+    val probability: Int = 100, // 0..100 trigger chance
+    val sticky: Int = 0,        // Keep active for N turns after triggering
+    val cooldown: Int = 0,      // Prevent re-triggering for N turns
+    val delay: Int = 0,         // Minimum message count before entry can trigger
+    val excludeRecursion: Boolean = false,
+    val preventRecursion: Boolean = false,
+    val delayUntilRecursion: Boolean = false,
     
     // Multimedia attachments (images, files, etc.)
     val attachments: List<ModeAttachment> = emptyList(),
@@ -206,8 +242,9 @@ data class SillyTavernWorldInfoEntry(
     val content: String = "",
     val constant: Boolean = false,
     val selective: Boolean = true,
+    val selectiveLogic: Int = 0, // 0=AND_ANY, 1=NOT_ALL, 2=NOT_ANY, 3=AND_ALL
     val order: Int = 100,
-    val position: Int = 0,  // 0 = after_char, 1 = before_char, etc.
+    val position: Int = 0,  // 0 = before_char, 1 = after_char, 4 = at_depth
     val disable: Boolean = false,
     val excludeRecursion: Boolean = false,
     val preventRecursion: Boolean = false,
@@ -215,6 +252,9 @@ data class SillyTavernWorldInfoEntry(
     val probability: Int = 100,
     val useProbability: Boolean = true,
     val depth: Int = 4,
+    val sticky: Int = 0,
+    val cooldown: Int = 0,
+    val delay: Int = 0,
     val group: String = "",
     val groupOverride: Boolean = false,
     val groupWeight: Int = 100,
@@ -222,25 +262,49 @@ data class SillyTavernWorldInfoEntry(
     val caseSensitive: Boolean? = null,
     val matchWholeWords: Boolean? = null,
     val automationId: String = "",
-    val role: Int? = null,
+    val role: Int? = null, // 0=system, 1=user, 2=assistant
     val vectorized: Boolean = false,
     val displayIndex: Int = 0
 ) {
     fun toLorebookEntry(): LorebookEntry {
+        val mappedLogic = when (selectiveLogic) {
+            1 -> LorebookSelectiveLogic.NOT_ALL
+            2 -> LorebookSelectiveLogic.NOT_ANY
+            3 -> LorebookSelectiveLogic.AND_ALL
+            else -> LorebookSelectiveLogic.AND_ANY
+        }
+        val mappedRole = when (role) {
+            1 -> LorebookEntryRole.USER
+            2 -> LorebookEntryRole.ASSISTANT
+            else -> LorebookEntryRole.SYSTEM
+        }
         return LorebookEntry(
             name = comment.ifEmpty { key.firstOrNull() ?: "" },
             prompt = content,
             enabled = !disable,
             injectionPosition = when (position) {
-                1 -> InjectionPosition.BEFORE_SYSTEM
+                0 -> InjectionPosition.BEFORE_SYSTEM
+                1 -> InjectionPosition.AFTER_SYSTEM
                 4 -> InjectionPosition.AT_DEPTH
                 else -> InjectionPosition.AFTER_SYSTEM
             },
+            depth = depth.coerceAtLeast(0),
+            role = mappedRole,
+            insertionOrder = order,
             activationType = if (constant) LorebookActivationType.ALWAYS else LorebookActivationType.KEYWORDS,
-            keywords = key,
+            keywords = key.map { it.trim() }.filter { it.isNotEmpty() },
+            secondaryKeywords = if (selective) keysecondary.map { it.trim() }.filter { it.isNotEmpty() } else emptyList(),
+            selectiveLogic = mappedLogic,
             caseSensitive = caseSensitive ?: false,
-            scanDepth = scanDepth ?: depth,
-            depth = if (position == 4) depth else 0
+            matchWholeWords = matchWholeWords ?: false,
+            scanDepth = (scanDepth ?: 10).coerceAtLeast(1),
+            probability = if (useProbability) probability.coerceIn(0, 100) else 100,
+            sticky = sticky.coerceAtLeast(0),
+            cooldown = cooldown.coerceAtLeast(0),
+            delay = delay.coerceAtLeast(0),
+            excludeRecursion = excludeRecursion,
+            preventRecursion = preventRecursion,
+            delayUntilRecursion = delayUntilRecursion,
         )
     }
 }
@@ -274,21 +338,42 @@ fun Lorebook.toSillyTavernWorldInfo(): SillyTavernWorldInfo {
         entries = entries.mapIndexed { index, entry ->
             index.toString() to SillyTavernWorldInfoEntry(
                 uid = index,
-                key = entry.keywords.ifEmpty { listOf(entry.name) },
+                key = entry.keywords.ifEmpty { listOf(entry.name).filter { it.isNotBlank() } },
+                keysecondary = entry.secondaryKeywords,
                 comment = entry.name,
                 content = entry.prompt,
                 constant = entry.activationType == LorebookActivationType.ALWAYS,
-                selective = entry.activationType == LorebookActivationType.KEYWORDS,
-                order = index * 10 + 100,
+                selective = entry.secondaryKeywords.isNotEmpty() || entry.activationType == LorebookActivationType.KEYWORDS,
+                selectiveLogic = when (entry.selectiveLogic) {
+                    LorebookSelectiveLogic.AND_ANY -> 0
+                    LorebookSelectiveLogic.NOT_ALL -> 1
+                    LorebookSelectiveLogic.NOT_ANY -> 2
+                    LorebookSelectiveLogic.AND_ALL -> 3
+                },
+                order = entry.insertionOrder,
                 position = when (entry.injectionPosition) {
-                    InjectionPosition.BEFORE_SYSTEM -> 1
+                    InjectionPosition.BEFORE_SYSTEM -> 0
                     InjectionPosition.AT_DEPTH -> 4
-                    else -> 0
+                    else -> 1
                 },
                 disable = !entry.enabled,
+                excludeRecursion = entry.excludeRecursion,
+                preventRecursion = entry.preventRecursion,
+                delayUntilRecursion = entry.delayUntilRecursion,
+                probability = entry.probability.coerceIn(0, 100),
+                useProbability = entry.probability < 100,
                 depth = entry.depth,
+                sticky = entry.sticky,
+                cooldown = entry.cooldown,
+                delay = entry.delay,
                 scanDepth = entry.scanDepth,
                 caseSensitive = entry.caseSensitive,
+                matchWholeWords = entry.matchWholeWords,
+                role = when (entry.role) {
+                    LorebookEntryRole.SYSTEM -> 0
+                    LorebookEntryRole.USER -> 1
+                    LorebookEntryRole.ASSISTANT -> 2
+                },
                 displayIndex = index
             )
         }.toMap()

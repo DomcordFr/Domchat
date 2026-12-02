@@ -29,34 +29,37 @@ import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
 import me.lucid.ai.provider.ModelType
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
 @Composable
 fun rememberCustomSttState(): CustomSttState {
     val context = LocalContext.current
     val settingsStore = koinInject<SettingsStore>()
-    val httpClient = koinInject<OkHttpClient>()
-    val sherpaStore = koinInject<SherpaModelStore>()
-    val sherpaRuntime = koinInject<SherpaSttRuntime>()
-    val inferenceManager = koinInject<LocalInferenceManager>()
-    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val initialSttPair = remember(settingsStore) {
+        val s = settingsStore.settingsFlow.value
+        val id = s.sttModelId
+        val p = if (id != null) s.providers.firstOrNull { it.models.any { m -> m.id == id } } else null
+        val m = p?.models?.firstOrNull { it.id == id }
+        p to m
+    }
+    val sttPairFlow = remember(settingsStore) {
+        settingsStore.settingsFlow
+            .map { s ->
+                val id = s.sttModelId
+                val p = if (id != null) s.providers.firstOrNull { it.models.any { m -> m.id == id } } else null
+                val m = p?.models?.firstOrNull { it.id == id }
+                p to m
+            }
+            .distinctUntilChanged()
+    }
+    val sttPair by sttPairFlow.collectAsStateWithLifecycle(initialValue = initialSttPair)
+    val (provider, model) = sttPair
 
     val sttState = remember {
-        CustomSttStateImpl(
-            context.applicationContext,
-            httpClient,
-            sherpaStore,
-            sherpaRuntime,
-            inferenceManager,
-        )
-    }
-
-    val sttModelId = settings.sttModelId
-    val provider = remember(sttModelId, settings.providers) {
-        if (sttModelId != null) {
-            settings.providers.firstOrNull { it.models.any { model -> model.id == sttModelId } }
-        } else null
-    }
-    val model = remember(sttModelId, provider) {
-        provider?.models?.firstOrNull { it.id == sttModelId }
+        CustomSttStateImpl(context.applicationContext)
     }
 
     DisposableEffect(provider, model) {
@@ -83,11 +86,11 @@ interface CustomSttState {
 
 private class CustomSttStateImpl(
     private val context: Context,
-    private val httpClient: OkHttpClient,
-    private val sherpaStore: SherpaModelStore,
-    private val sherpaRuntime: SherpaSttRuntime,
-    private val inferenceManager: LocalInferenceManager,
-) : CustomSttState {
+) : CustomSttState, KoinComponent {
+    private val httpClient: OkHttpClient by inject()
+    private val sherpaStore: SherpaModelStore by inject()
+    private val sherpaRuntime: SherpaSttRuntime by inject()
+    private val inferenceManager: LocalInferenceManager by inject()
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var controller: ASRController? = null
     private var controllerJob: kotlinx.coroutines.Job? = null

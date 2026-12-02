@@ -23,63 +23,24 @@ import okhttp3.OkHttpClient
 import kotlin.time.Duration.Companion.seconds
 
 class TTSManager(private val context: Context) : TtsSpeechGenerator {
-    private val openAIProvider = OpenAITTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(30.seconds)
+    private val baseHttpClient by lazy { OkHttpClient.Builder().build() }
+
+    private fun clientWithReadTimeout(seconds: Int): OkHttpPlatformHttpClient =
+        OkHttpPlatformHttpClient(
+            baseHttpClient.newBuilder()
+                .readTimeout(seconds.seconds)
                 .build()
         )
-    )
-    private val geminiProvider = GeminiTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(30.seconds)
-                .build()
-        )
-    )
-    private val systemProvider = SystemTTSProvider(context)
-    private val miniMaxProvider = MiniMaxTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(60.seconds)
-                .build()
-        )
-    )
-    private val elevenLabsProvider = ElevenLabsTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(60.seconds)
-                .build()
-        )
-    )
-    private val qwenProvider = QwenTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(120.seconds)
-                .build()
-        )
-    )
-    private val fishAudioProvider = FishAudioTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(60.seconds)
-                .build()
-        )
-    )
-    private val cartesiaProvider = CartesiaTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(60.seconds)
-                .build()
-        )
-    )
-    private val playHTProvider = PlayHTTTSProvider(
-        httpClient = OkHttpPlatformHttpClient(
-            OkHttpClient.Builder()
-                .readTimeout(90.seconds)
-                .build()
-        )
-    )
+
+    private val openAIProvider by lazy { OpenAITTSProvider(httpClient = clientWithReadTimeout(30)) }
+    private val geminiProvider by lazy { GeminiTTSProvider(httpClient = clientWithReadTimeout(30)) }
+    private val systemProvider by lazy { SystemTTSProvider(context) }
+    private val miniMaxProvider by lazy { MiniMaxTTSProvider(httpClient = clientWithReadTimeout(60)) }
+    private val elevenLabsProvider by lazy { ElevenLabsTTSProvider(httpClient = clientWithReadTimeout(60)) }
+    private val qwenProvider by lazy { QwenTTSProvider(httpClient = clientWithReadTimeout(120)) }
+    private val fishAudioProvider by lazy { FishAudioTTSProvider(httpClient = clientWithReadTimeout(60)) }
+    private val cartesiaProvider by lazy { CartesiaTTSProvider(httpClient = clientWithReadTimeout(60)) }
+    private val playHTProvider by lazy { PlayHTTTSProvider(httpClient = clientWithReadTimeout(90)) }
 
     override fun generateSpeech(
         providerSetting: TTSProviderSetting,

@@ -61,9 +61,19 @@ fun ImagePreviewDialog(
     val state = rememberZoomablePagerState { images.size }
     val scope = rememberCoroutineScope()
     val isDarkMode = LocalDarkMode.current
+    val haptics = me.lucid.domchat.ui.hooks.rememberPremiumHaptics()
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        haptics.perform(me.lucid.domchat.ui.hooks.HapticPattern.Pop)
+    }
+
+    val dismissWithHaptic: () -> Unit = {
+        haptics.perform(me.lucid.domchat.ui.hooks.HapticPattern.Tick)
+        onDismissRequest()
+    }
     
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = dismissWithHaptic,
         properties = DialogProperties(
             dismissOnClickOutside = true,
             usePlatformDefaultWidth = false,
@@ -106,7 +116,7 @@ fun ImagePreviewDialog(
 
             // Close button top-end
             Surface(
-                onClick = onDismissRequest,
+                onClick = dismissWithHaptic,
                 shape = CircleShape,
                 color = Color(0xFF000000),
                 border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),

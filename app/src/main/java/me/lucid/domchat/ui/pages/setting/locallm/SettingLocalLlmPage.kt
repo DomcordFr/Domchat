@@ -1111,13 +1111,14 @@ private fun SliderRow(
     valueText: String,
     onChange: (Float) -> Unit,
 ) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.65f))
-        }
-        DomChatSlider(value = value, onValueChange = onChange, valueRange = valueRange, steps = steps)
-    }
+    DomChatSlider(
+        value = value,
+        onValueChange = onChange,
+        valueRange = valueRange,
+        steps = steps,
+        label = label,
+        valueText = valueText,
+    )
 }
 
 private fun runtimeStatusText(

@@ -49,6 +49,7 @@ import me.lucid.domchat.ui.modifier.ApplyDialogWindowBlur
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
 import me.lucid.domchat.ui.modifier.domChatSheetContentColor
 import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -146,6 +147,7 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding())
                 .fadeEdges(topProgress = topFadeProgress, fadeHeight = 44f),
             state = lazyListState,
             contentPadding = PaddingValues(

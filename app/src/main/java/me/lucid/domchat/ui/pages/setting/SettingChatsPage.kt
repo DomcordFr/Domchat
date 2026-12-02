@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
 import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -585,6 +586,7 @@ fun SettingChatsPage(
                         state = chatsListState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .settingsEdgeBlur(listState = chatsListState)
                             .fadeEdges(topProgress = chatsTopFadeProgress, fadeHeight = 44f),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)

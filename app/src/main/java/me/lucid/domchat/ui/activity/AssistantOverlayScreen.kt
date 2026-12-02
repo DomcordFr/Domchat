@@ -948,7 +948,13 @@ private fun SilkGlowLayer(
 
     Box(
         modifier = modifier
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                compositingStrategy = if (entrance.value < 1f) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
+            }
             .drawWithContent {
                 drawContent()
                 val p = entrance.value

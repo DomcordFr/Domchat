@@ -28,6 +28,8 @@ class SecureStore(context: Context) {
 
     private var fallbackMap: MutableMap<String, String>? = null
     private val secretCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile
+    private var cachedKeys: MutableSet<String>? = null
     private val missingKeySentinel = "\u0000__DOMCHAT_MISSING_SECRET__"
 
     private val encryptedPrefs: SharedPreferences? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -69,6 +71,7 @@ class SecureStore(context: Context) {
      */
     fun putSecret(key: String, value: String) {
         secretCache[key] = value
+        cachedKeys?.add(key)
         val prefs = encryptedPrefs
         if (prefs != null) {
             prefs.edit().putString(key, value).apply()
@@ -100,6 +103,7 @@ class SecureStore(context: Context) {
      */
     fun removeSecret(key: String) {
         secretCache[key] = missingKeySentinel
+        cachedKeys?.remove(key)
         val prefs = encryptedPrefs
         if (prefs != null) {
             prefs.edit().remove(key).apply()
@@ -124,7 +128,12 @@ class SecureStore(context: Context) {
      * Useful for migration and cleanup.
      */
     fun getAllKeys(): Set<String> {
-        return encryptedPrefs?.all?.keys ?: fallbackMap?.keys ?: emptySet()
+        cachedKeys?.let { return it.toSet() }
+        val keys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val source = encryptedPrefs?.all?.keys ?: fallbackMap?.keys ?: emptySet()
+        keys.addAll(source)
+        cachedKeys = keys
+        return keys.toSet()
     }
 
     /**
@@ -150,6 +159,7 @@ class SecureStore(context: Context) {
      */
     fun clearAll() {
         secretCache.clear()
+        cachedKeys?.clear()
         val prefs = encryptedPrefs
         if (prefs != null) {
             prefs.edit().clear().apply()

@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -100,6 +101,7 @@ import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -245,6 +247,42 @@ internal fun isChatListAtStreamingBottom(
     return visibleItems.isNotEmpty() && !canScrollForward
 }
 
+internal fun isStreamingFollowActive(
+    loading: Boolean,
+    isLastTurnActive: Boolean,
+): Boolean = loading || isLastTurnActive
+
+internal fun shouldAutoScrollOnStreamingUpdate(
+    loading: Boolean,
+    isLastTurnActive: Boolean,
+    followStreamingBottom: Boolean,
+    isUserInteracting: Boolean,
+): Boolean {
+    return isStreamingFollowActive(loading = loading, isLastTurnActive = isLastTurnActive) &&
+        followStreamingBottom &&
+        !isUserInteracting
+}
+
+internal fun shouldDetachStreamingBottomOnScroll(
+    isScrolling: Boolean,
+    loading: Boolean,
+    isLastTurnActive: Boolean,
+    isAutoScrolling: Boolean,
+    isUserInteracting: Boolean,
+    previousFirstIndex: Int,
+    previousFirstOffset: Int,
+    currentFirstIndex: Int,
+    currentFirstOffset: Int,
+): Boolean {
+    if (!isScrolling || !isStreamingFollowActive(loading, isLastTurnActive) || isAutoScrolling) {
+        return false
+    }
+    val movedUpIndex = currentFirstIndex < previousFirstIndex
+    val movedUpOffset = currentFirstIndex == previousFirstIndex && currentFirstOffset < previousFirstOffset
+    if (!movedUpIndex && !movedUpOffset) return false
+    return isUserInteracting || movedUpIndex || (previousFirstOffset - currentFirstOffset) > 24
+}
+
 private class IdentityKey(val ref: Any?) {
     override fun equals(other: Any?): Boolean = other is IdentityKey && ref === other.ref
     override fun hashCode(): Int = System.identityHashCode(ref)
@@ -290,6 +328,7 @@ fun ChatList(
     onAddCustomGreeting: () -> Unit = {},
     onJumpToMessage: (Int) -> Unit = {},
     onAssistantTurnActiveChanged: ((Boolean) -> Unit)? = null,
+    onStreamingAutoScrollingChanged: ((Boolean) -> Unit)? = null,
 ) {
     SharedTransitionLayout {
         CompositionLocalProvider(LocalAppBackdrop provides wallpaperBackdrop) {
@@ -331,6 +370,7 @@ fun ChatList(
                         onUpdateMessage = onUpdateMessage,
                         onAddCustomGreeting = onAddCustomGreeting,
                         onAssistantTurnActiveChanged = onAssistantTurnActiveChanged,
+                        onStreamingAutoScrollingChanged = onStreamingAutoScrollingChanged,
                         animatedVisibilityScope = this@AnimatedContent,
                     )
                 }
@@ -359,6 +399,7 @@ private fun SharedTransitionScope.ChatListNormal(
     onUpdateMessage: (MessageNode) -> Unit,
     onAddCustomGreeting: () -> Unit,
     onAssistantTurnActiveChanged: ((Boolean) -> Unit)? = null,
+    onStreamingAutoScrollingChanged: ((Boolean) -> Unit)? = null,
     animatedVisibilityScope: AnimatedVisibilityScope,
 ) {
     val scope = rememberCoroutineScope()
@@ -376,35 +417,69 @@ private fun SharedTransitionScope.ChatListNormal(
     var followStreamingBottom by remember { mutableStateOf(true) }
     var forceBottomAttachPending by remember(conversation.id) { mutableStateOf(false) }
     var isLastTurnActive by remember(conversation.id) { mutableStateOf(false) }
+    val isLastTurnActiveState by rememberUpdatedState(isLastTurnActive)
     val conversationUpdated by rememberUpdatedState(conversation)
     val context = LocalContext.current
     val navController = LocalNavController.current
 
     var scrollJob: Job? by remember { mutableStateOf(null) }
     var hasPendingStreamingSnap by remember { mutableStateOf(false) }
+    var isUserInteracting by remember { mutableStateOf(false) }
+    var isAutoScrolling by remember { mutableStateOf(false) }
+    var sendFollowGraceUntilMs by remember(conversation.id) { mutableStateOf(0L) }
 
     suspend fun snapToStreamingBottom() {
-        val totalCount = state.layoutInfo.totalItemsCount
+        if (!shouldAutoScrollOnStreamingUpdate(loadingState, isLastTurnActiveState, followStreamingBottom, isUserInteracting)) {
+            return
+        }
+        val layoutInfo = state.layoutInfo
+        val totalCount = layoutInfo.totalItemsCount
         if (totalCount <= 0) return
         val targetIndex = totalCount - 1
+        val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
+        isAutoScrolling = true
+        onStreamingAutoScrollingChanged?.invoke(true)
         try {
-            state.scrollToItem(targetIndex)
+            if (lastVisible != null && lastVisible.index == targetIndex) {
+                val contentBottomEdge = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+                val overflowPx = (lastVisible.offset + lastVisible.size) - contentBottomEdge
+                if (overflowPx > 1) {
+                    state.scrollBy(overflowPx.toFloat())
+                }
+            } else {
+                state.animateScrollToItem(targetIndex)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // The lazy list can be between measure passes while a streaming turn morphs.
+        } finally {
+            isAutoScrolling = false
+            onStreamingAutoScrollingChanged?.invoke(false)
         }
     }
 
     fun requestSnapToStreamingBottom() {
+        if (!shouldAutoScrollOnStreamingUpdate(loadingState, isLastTurnActiveState, followStreamingBottom, isUserInteracting)) {
+            return
+        }
         if (scrollJob?.isActive == true) {
             hasPendingStreamingSnap = true
             return
         }
         scrollJob = scope.launch {
             do {
+                if (!shouldAutoScrollOnStreamingUpdate(loadingState, isLastTurnActiveState, followStreamingBottom, isUserInteracting)) {
+                    hasPendingStreamingSnap = false
+                    break
+                }
                 hasPendingStreamingSnap = false
                 snapToStreamingBottom()
                 withFrameNanos { }
-            } while (hasPendingStreamingSnap)
+            } while (
+                hasPendingStreamingSnap &&
+                shouldAutoScrollOnStreamingUpdate(loadingState, isLastTurnActiveState, followStreamingBottom, isUserInteracting)
+            )
         }
     }
 
@@ -457,6 +532,28 @@ private fun SharedTransitionScope.ChatListNormal(
     ) {
         // Empty chat state removed - assistant icon now shown in TopBar
 
+        // Detach immediately when the user starts dragging during streaming,
+        // before programmatic scroll can override their touch gesture.
+        LaunchedEffect(state) {
+            state.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is androidx.compose.foundation.interaction.DragInteraction.Start -> {
+                        isUserInteracting = true
+                        if (isStreamingFollowActive(loadingState, isLastTurnActiveState)) {
+                            followStreamingBottom = false
+                            hasPendingStreamingSnap = false
+                            scrollJob?.cancel()
+                            scrollJob = null
+                        }
+                    }
+                    is androidx.compose.foundation.interaction.DragInteraction.Stop,
+                    is androidx.compose.foundation.interaction.DragInteraction.Cancel -> {
+                        isUserInteracting = false
+                    }
+                }
+            }
+        }
+
         // User scrolls detach live following; reaching the bottom reattaches it.
         LaunchedEffect(state) {
             var previousFirstIndex = state.firstVisibleItemIndex
@@ -464,13 +561,30 @@ private fun SharedTransitionScope.ChatListNormal(
             snapshotFlow {
                 Triple(state.isScrollInProgress, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
             }.collect { (isScrolling, firstIndex, firstOffset) ->
-                if (isScrolling && loadingState) {
-                    val scrolledUp = firstIndex < previousFirstIndex ||
-                        (firstIndex == previousFirstIndex && firstOffset < previousFirstOffset)
-                    if (scrolledUp) {
-                        followStreamingBottom = false
-                    }
+                if (isScrolling && isStreamingFollowActive(loadingState, isLastTurnActiveState)) {
+                    val scrolledDown = firstIndex > previousFirstIndex ||
+                        (firstIndex == previousFirstIndex && firstOffset > previousFirstOffset)
+                    val inSendGraceWindow = !isUserInteracting && android.os.SystemClock.uptimeMillis() < sendFollowGraceUntilMs
                     if (
+                        !inSendGraceWindow &&
+                        shouldDetachStreamingBottomOnScroll(
+                            isScrolling = isScrolling,
+                            loading = loadingState,
+                            isLastTurnActive = isLastTurnActiveState,
+                            isAutoScrolling = isAutoScrolling,
+                            isUserInteracting = isUserInteracting,
+                            previousFirstIndex = previousFirstIndex,
+                            previousFirstOffset = previousFirstOffset,
+                            currentFirstIndex = firstIndex,
+                            currentFirstOffset = firstOffset,
+                        )
+                    ) {
+                        followStreamingBottom = false
+                        hasPendingStreamingSnap = false
+                        scrollJob?.cancel()
+                        scrollJob = null
+                    } else if (
+                        scrolledDown &&
                         isChatListAtStreamingBottom(
                             visibleItems = state.layoutInfo.visibleItemsInfo,
                             canScrollForward = state.canScrollForward,
@@ -485,23 +599,56 @@ private fun SharedTransitionScope.ChatListNormal(
         }
 
         // New generations start attached unless the user scrolls away.
+        // Give a short grace window so keyboard-close layout shifts don't falsely detach auto-scroll.
         LaunchedEffect(loading) {
             if (loading) {
                 followStreamingBottom = true
                 forceBottomAttachPending = true
+                sendFollowGraceUntilMs = android.os.SystemClock.uptimeMillis() + 900L
             } else {
                 forceBottomAttachPending = false
             }
         }
 
+        // Whenever a brand-new user turn is appended to this conversation, always re-attach and scroll into view.
+        val latestUserNodeId = remember(conversation.messageNodes) {
+            conversation.messageNodes.lastOrNull { it.role == me.lucid.ai.core.MessageRole.USER }?.id
+        }
+        var lastSeenUserNodeId by remember(conversation.id) { mutableStateOf(latestUserNodeId) }
+        LaunchedEffect(conversation.id, latestUserNodeId) {
+            val previousUserNodeId = lastSeenUserNodeId
+            lastSeenUserNodeId = latestUserNodeId
+            if (latestUserNodeId != null && latestUserNodeId != previousUserNodeId) {
+                followStreamingBottom = true
+                forceBottomAttachPending = true
+                sendFollowGraceUntilMs = android.os.SystemClock.uptimeMillis() + 900L
+                withFrameNanos { }
+                val totalCount = state.layoutInfo.totalItemsCount
+                if (totalCount > 0) {
+                    isAutoScrolling = true
+                    onStreamingAutoScrollingChanged?.invoke(true)
+                    try {
+                        state.animateScrollToItem(totalCount - 1)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Ignore transient layout race during turn insertion
+                    } finally {
+                        isAutoScrolling = false
+                        onStreamingAutoScrollingChanged?.invoke(false)
+                    }
+                }
+            }
+        }
+
         LaunchedEffect(state) {
             snapshotFlow {
-                !state.isScrollInProgress && isChatListAtStreamingBottom(
+                !state.isScrollInProgress && !isUserInteracting && isChatListAtStreamingBottom(
                     visibleItems = state.layoutInfo.visibleItemsInfo,
                     canScrollForward = state.canScrollForward,
                 )
             }.collect { isAtBottom ->
-                if (loadingState && isAtBottom) {
+                if (isStreamingFollowActive(loadingState, isLastTurnActiveState) && isAtBottom) {
                     followStreamingBottom = true
                 }
             }
@@ -514,7 +661,14 @@ private fun SharedTransitionScope.ChatListNormal(
                     loading = loadingState
                 )
             }.collect {
-                if (loadingState && followStreamingBottom && !state.isScrollInProgress) {
+                if (
+                    shouldAutoScrollOnStreamingUpdate(
+                        loading = loadingState,
+                        isLastTurnActive = isLastTurnActiveState,
+                        followStreamingBottom = followStreamingBottom,
+                        isUserInteracting = isUserInteracting,
+                    )
+                ) {
                     requestSnapToStreamingBottom()
                 }
             }
@@ -571,6 +725,9 @@ private fun SharedTransitionScope.ChatListNormal(
         LaunchedEffect(loading, displayGroups.size, state) {
             if (!loading || !forceBottomAttachPending) return@LaunchedEffect
 
+            scrollJob?.cancel()
+            scrollJob = null
+            hasPendingStreamingSnap = false
             withFrameNanos { }
             snapToStreamingBottom()
             withFrameNanos { }
@@ -628,7 +785,7 @@ private fun SharedTransitionScope.ChatListNormal(
         }
         val onStreamingCodeBlockExpanded = remember {
             {
-                if (followStreamingBottom && !state.isScrollInProgress) {
+                if (followStreamingBottom && !isUserInteracting) {
                     requestSnapToStreamingBottom()
                 }
             }
@@ -751,7 +908,7 @@ private fun SharedTransitionScope.ChatListNormal(
                                 onModeClick = onModeClick,
                                 onMemoryClick = onMemoryClick,
                                 showRegenerate = showRegenerate,
-                                onExpandedStreamingCodeBlockChanged = if (loading && isLastTurn) onStreamingCodeBlockExpanded else null,
+                                onExpandedStreamingCodeBlockChanged = if ((loading || isLastTurnActive) && isLastTurn) onStreamingCodeBlockExpanded else null,
                                 onStreamingRevealTick = if (isLastTurn) onStreamingTextRevealTick else null,
                                 onTurnActiveChanged = if (isLastTurn) {
                                     { active ->
@@ -764,7 +921,7 @@ private fun SharedTransitionScope.ChatListNormal(
                                 onAddCustomGreeting = onAddCustomGreeting,
                                 modifier = if (isLastTurn && (loading || isLastTurnActive)) {
                                     Modifier.onSizeChanged {
-                                        if (followStreamingBottom && !state.isScrollInProgress) {
+                                        if (followStreamingBottom && !isUserInteracting) {
                                             requestSnapToStreamingBottom()
                                         }
                                     }

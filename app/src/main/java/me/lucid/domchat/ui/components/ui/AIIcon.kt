@@ -827,10 +827,10 @@ private fun String.isCatalogIconUrl(): Boolean {
         lower.contains("file:///android_asset/icons/")
 }
 
-private val ICON_CACHE = mutableMapOf<String, String>()
+private val ICON_CACHE = android.util.LruCache<String, String>(256)
 
 internal fun computeAIIconByName(name: String): String? {
-    val cached = ICON_CACHE[name]
+    val cached = ICON_CACHE.get(name)
     if (cached != null) return cached.ifEmpty { null }
 
     val lowerName = name.lowercase()
@@ -841,7 +841,7 @@ internal fun computeAIIconByName(name: String): String? {
         else -> null
     }
 
-    ICON_CACHE[name] = path ?: ""
+    ICON_CACHE.put(name, path ?: "")
     return path
 }
 

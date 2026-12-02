@@ -26,8 +26,10 @@ import me.lucid.domchat.data.model.Tag
 import me.lucid.domchat.data.model.TextSelectionAction
 import me.lucid.domchat.data.model.AssistantOverlayConfig
 import me.lucid.domchat.data.model.TextSelectionConfig
+import me.lucid.domchat.data.model.ChatPreset
 import me.lucid.domchat.data.model.PromptPreset
 import me.lucid.domchat.data.model.PresetInjectionPosition
+import me.lucid.domchat.data.model.migrateLegacyPromptPresetsToChatPreset
 import me.lucid.domchat.data.model.UserPersona
 import me.lucid.domchat.data.sync.BackupCleanupResult
 import me.lucid.domchat.ui.theme.PresetThemes
@@ -159,9 +161,28 @@ fun TtsAutoplayMode.asEnabledMode(): TtsAutoplayMode {
 
 @Serializable
 enum class FontSource {
-    System,
-    SystemCode,
-    Custom
+    System,          // Legacy alias -> resolves to SfPro
+    SystemCode,      // Legacy alias -> resolves to SfMono
+    SfPro,
+    Geist,
+    GoogleSans,
+    NewYork,
+    GeistSerif,
+    InstrumentSerif,
+    SfMono,
+    GeistMono,
+    GoogleSansCode,
+    Custom;
+
+    fun resolvedAppSource(): FontSource = when (this) {
+        System, SystemCode, SfMono, GeistMono, GoogleSansCode -> GeistSerif
+        else -> this
+    }
+
+    fun resolvedCodeSource(): FontSource = when (this) {
+        SystemCode, System, SfPro, Geist, GoogleSans, NewYork, GeistSerif, InstrumentSerif -> GeistMono
+        else -> this
+    }
 }
 
 @Serializable
@@ -183,12 +204,12 @@ data class FontFeature(
 
 @Serializable
 data class FontConfig(
-    val fontSource: FontSource = FontSource.System,
+    val fontSource: FontSource = FontSource.GeistSerif,
     val customFontPath: String? = null,
     val customFontName: String? = null,
     val weight: Float = 400f,
     val width: Float = 100f,
-    val roundness: Float = 100f,
+    val roundness: Float = 0f,
     val grade: Float = 0f,
     val slant: Float = 0f,
     val fontSize: Float = 1.0f,
@@ -199,15 +220,15 @@ data class FontConfig(
 ) {
     companion object {
         val DEFAULT_EXPRESSIVE = FontConfig(
-            fontSource = FontSource.System,
-            roundness = 100f
+            fontSource = FontSource.GeistSerif,
+            roundness = 0f
         )
         val DEFAULT_NORMAL = FontConfig(
-            fontSource = FontSource.System,
+            fontSource = FontSource.GeistSerif,
             roundness = 0f
         )
         val DEFAULT_CODE = FontConfig(
-            fontSource = FontSource.SystemCode,
+            fontSource = FontSource.GeistMono,
             roundness = 0f,
             weight = 400f
         )
@@ -243,6 +264,7 @@ data class DisplaySetting(
     val autoCloseThinking: Boolean = true,
     val reasoningPreviewEnabled: Boolean = false,
     val checkForUpdates: Boolean = true,
+    val enableJanitorHub: Boolean = true,
     val showMessageJumper: Boolean = false,
     val messageJumperOnLeft: Boolean = false,
     val fontSizeRatio: Float = 1.0f,
@@ -278,23 +300,27 @@ data class DisplaySetting(
     // User Persona Management
     val personas: List<UserPersona> = emptyList(),
     val activePersonaId: String? = null,
-    // Global & Per-Chat Prompt Presets
+    // Global & Per-Chat Prompt Presets (legacy snippets kept for backwards compatibility)
     val promptPresets: List<PromptPreset> = emptyList(),
     val globalEnabledPromptPresetIds: Set<String> = emptySet(),
+    // Full SillyTavern-compatible Chat Completion Presets & Global Regex Scripts
+    val chatPresets: List<ChatPreset> = emptyList(),
+    val activeChatPresetId: String? = null,
+    val globalRegexes: List<me.lucid.domchat.data.model.PresetRegexRule> = emptyList(),
     // Context Window & Token Budget Allocation Sliders
     val contextBudgetConfig: me.lucid.domchat.data.model.ContextBudgetConfig = me.lucid.domchat.data.model.ContextBudgetConfig(),
     // Chat Message Bubble & Immersive Roleplay Styles
     val chatMessageStyle: me.lucid.domchat.data.model.ChatMessageStyle = me.lucid.domchat.data.model.ChatMessageStyle.BUBBLES,
     // Liquid Glass Optics Level Slider
     val liquidGlassMode: me.lucid.domchat.data.model.LiquidGlassMode = me.lucid.domchat.data.model.LiquidGlassMode.BALANCED_BLEND,
-    val chatBubbleAlpha: Float = 0.55f,
-    val chatBubbleBlur: Float = 16f,
+    val chatBubbleAlpha: Float = 0.0f,
+    val chatBubbleBlur: Float = 2f,
     val chatBubbleTone: Float = 0f,
     val chatBubbleTintHue: Float = 0f,
     val chatBubbleTintAmount: Float = 0f,
-    val chatBubbleTintColor: Long = 0x00FFFFFFL,
-    val glassAlpha: Float = 0.40f,
-    val glassBlur: Float = 20f,
+    val chatBubbleTintColor: Long = 0x32000000L,
+    val glassAlpha: Float = 0.30f,
+    val glassBlur: Float = 2f,
     val glassBaseLuminance: Float = 0f,
     // When true, drawer/side-menu and chat popovers follow glassAlpha + glassBaseLuminance
     // instead of their hardcoded charcoal surfaces.
@@ -303,22 +329,22 @@ data class DisplaySetting(
     val globalBackgroundBlurHeightFraction: Float = 0.75f,
     // Bar black gradient intensity (0f = none, 1f = full black gradient on top/bottom bars)
     val barBlackGradientIntensity: Float = 0f,
-    // Bar Gradient Density: 0% (transparent) to 100% (opaque bar). Default 100%.
-    val barGradientDensity: Float = 1.0f,
-    // Bar Gradient Blur: blur radius in dp applied to the bar gradient. 0dp..60dp. Default 0dp.
-    val barGradientBlur: Float = 0f,
+    // Bar Gradient Density: 0% (transparent) to 100% (opaque bar). Default 70%.
+    val barGradientDensity: Float = 0.70f,
+    // Bar Gradient Blur: blur radius in dp applied to the bar gradient. 0dp..60dp. Default 5dp.
+    val barGradientBlur: Float = 5f,
     // When true, UI and bubble glass styles are linked (changing one changes both).
-    val linkUiAndBubbleStyle: Boolean = true,
+    val linkUiAndBubbleStyle: Boolean = false,
     // Bubble interface style: Glass (refractive) or Frosted (soft blur). Independent of UI style when unlinked.
     val bubbleInterfaceStyle: InterfaceStyle = InterfaceStyle.GLASS,
-    // Glass depth / refraction scale multiplier (0.0x..2.5x).
-    val glassDepthScale: Float = 1.0f,
+    // Glass depth / refraction scale multiplier (0.0x..3.0x).
+    val glassDepthScale: Float = 3.0f,
     // Specular highlight intensity (0.0f..1.0f).
     val glassSpecularIntensity: Float = 1.0f,
     // Glass tint color as ARGB Long (0L = Clear). Non-zero applies a tint wash to glass surfaces.
-    val glassTintColor: Long = 0x00FFFFFFL,
-    // Bubble glass depth / refraction scale multiplier (0.0x..2.5x). Independent of UI glass depth.
-    val bubbleDepthScale: Float = 1.0f,
+    val glassTintColor: Long = 0x7E000000L,
+    // Bubble glass depth / refraction scale multiplier (0.0x..3.0x). Independent of UI glass depth.
+    val bubbleDepthScale: Float = 3.0f,
     // Bubble specular highlight intensity (0.0f..1.0f). Independent of UI glass specular intensity.
     val bubbleSpecularIntensity: Float = 1.0f,
     val animationSpeed: AnimationSpeedLevel = AnimationSpeedLevel.NORMAL,
@@ -332,7 +358,18 @@ data class DisplaySetting(
     // legacy per-value sliders (glassAlpha, glassBlur, glassBaseLuminance, chatBubble*).
     val glassPreset: GlassPreset = GlassPreset.CUSTOM,
     // When true, reveals per-channel opacity/tint/tone/blur sliders in the display settings.
-    val isAdvancedGlassEnabled: Boolean = false,
+    val isAdvancedGlassEnabled: Boolean = true,
+    // JanitorAI Hub followed & blocked creators
+    val followedJanitorCreators: List<SavedJanitorCreator> = emptyList(),
+    val blockedJanitorCreators: List<SavedJanitorCreator> = emptyList(),
+)
+
+@Serializable
+data class SavedJanitorCreator(
+    val id: String,
+    val name: String,
+    val avatar: String = "",
+    val isVerified: Boolean = false,
 )
 
 /** Interface glass style: refractive liquid glass or soft frosted blur. */
@@ -960,6 +997,7 @@ fun Settings.sanitize(): Pair<Settings, BackupCleanupResult> {
         favoriteModels = cleanedFavorites,
         searchServiceSelected = clampedSearchSelected,
         textSelectionConfig = textSelectionConfig.copy(actions = cleanedTextSelectionActions),
+        displaySetting = displaySetting.normalizeChatPresets(),
     ).migrateLegacyModesToSkills()
 
     val result = BackupCleanupResult(
@@ -969,4 +1007,54 @@ fun Settings.sanitize(): Pair<Settings, BackupCleanupResult> {
     )
 
     return cleanedSettings to result
+}
+
+/**
+ * Ensures legacy [DisplaySetting.promptPresets] are migrated into a full [ChatPreset]
+ * once without losing existing user data, and validates [DisplaySetting.activeChatPresetId].
+ */
+fun DisplaySetting.normalizeChatPresets(): DisplaySetting {
+    val resolvedPresets = if (chatPresets.isEmpty() && promptPresets.isNotEmpty()) {
+        val migrated = migrateLegacyPromptPresetsToChatPreset(
+            legacyPresets = promptPresets,
+            enabledLegacyIds = globalEnabledPromptPresetIds,
+        )
+        if (migrated != null) listOf(migrated) else emptyList()
+    } else {
+        chatPresets
+    }
+
+    val resolvedActiveId = when {
+        activeChatPresetId != null && resolvedPresets.any { it.id == activeChatPresetId } -> activeChatPresetId
+        chatPresets.isEmpty() && resolvedPresets.isNotEmpty() && globalEnabledPromptPresetIds.isNotEmpty() -> {
+            resolvedPresets.first().id
+        }
+        else -> null
+    }
+
+    return if (resolvedPresets == chatPresets && resolvedActiveId == activeChatPresetId) {
+        this
+    } else {
+        copy(
+            chatPresets = resolvedPresets,
+            activeChatPresetId = resolvedActiveId,
+        )
+    }
+}
+
+fun DisplaySetting.getActiveChatPreset(conversationOverrideId: String? = null): ChatPreset? {
+    val normalized = normalizeChatPresets()
+    val targetId = conversationOverrideId ?: normalized.activeChatPresetId ?: return null
+    return normalized.chatPresets.firstOrNull { it.id == targetId }
+}
+
+/**
+ * Returns all enabled global + active preset SillyTavern regex scripts in execution order.
+ */
+fun DisplaySetting.getActiveRegexRules(
+    conversationOverrideId: String? = null,
+): List<me.lucid.domchat.data.model.PresetRegexRule> {
+    val presetRules = getActiveChatPreset(conversationOverrideId)?.regexes.orEmpty()
+    if (globalRegexes.isEmpty() && presetRules.isEmpty()) return emptyList()
+    return globalRegexes + presetRules
 }

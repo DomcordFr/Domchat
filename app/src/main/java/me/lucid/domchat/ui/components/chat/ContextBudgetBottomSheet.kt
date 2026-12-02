@@ -44,6 +44,7 @@ import androidx.compose.material3.SliderDefaults
 import me.lucid.domchat.ui.components.ui.DomChatGlassSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,7 +68,10 @@ import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.modifier.domChatBlurEffect
 import me.lucid.domchat.ui.components.ui.DomChatSlider
+import me.lucid.domchat.ui.components.ui.LivingLiquidBudgetBar
+import me.lucid.domchat.ui.components.ui.LocalLiquidGlassSlider
 import me.lucid.domchat.ui.components.ui.DomChatGlassPillButton
+import me.lucid.domchat.ui.motion.specularSweepOnTrigger
 import me.lucid.domchat.ui.modifier.domChatCardContainerColor
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
 
@@ -106,6 +110,7 @@ fun ContextBudgetBottomSheet(
     var autoPrune by remember { mutableStateOf(initialBudget.autoPruneOverflow) }
     var enableCompaction by remember { mutableStateOf(initialBudget.enableCompaction) }
     var compactionThreshold by remember { mutableIntStateOf(initialBudget.compactionThresholdPercent) }
+    var graphReleaseTrigger by remember { mutableIntStateOf(0) }
 
     fun commitChanges() {
         val newConfig = ContextBudgetConfig(
@@ -159,6 +164,7 @@ fun ContextBudgetBottomSheet(
         },
         shape = sheetShape,
     ) {
+        CompositionLocalProvider(LocalLiquidGlassSlider provides true) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -231,33 +237,22 @@ fun ContextBudgetBottomSheet(
                             color = Color(0xFFAAAAAA)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(18.dp)
-                                .then(glassCard(RoundedCornerShape(9.dp)))
-                        ) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(systemPercent.toFloat())
-                                        .fillMaxHeight()
-                                        .background(Color(0xFF3B82F6))
+                        LivingLiquidBudgetBar(
+                            segments = remember(systemPercent, historyPercent, memoryPercent) {
+                                listOf(
+                                    Color(0xFF3B82F6) to systemPercent.toFloat(),
+                                    Color(0xFF10B981) to historyPercent.toFloat(),
+                                    Color(0xFF8B5CF6) to memoryPercent.toFloat(),
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(historyPercent.toFloat())
-                                        .fillMaxHeight()
-                                        .background(Color(0xFF10B981))
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(memoryPercent.toFloat())
-                                        .fillMaxHeight()
-                                        .background(Color(0xFF8B5CF6))
-                                )
-                            }
-                        }
+                            },
+                            triggerKey = graphReleaseTrigger,
+                            height = 42.dp,
+                            modifier = Modifier.specularSweepOnTrigger(
+                                triggerKey = graphReleaseTrigger,
+                                peakAlpha = 0.24f,
+                                durationMs = 760,
+                            ),
+                        )
 
                         // Legend
                         Spacer(modifier = Modifier.height(8.dp))
@@ -295,32 +290,6 @@ fun ContextBudgetBottomSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Target Context Window Size",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) Color.White else Color.Black
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF3B82F6).copy(alpha = 0.2f))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
-                                        Text(
-                                            text = "${formatTokens(maxContextTokens)} ($maxContextTokens tokens)",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF60A5FA)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
                                 val contextSteps = listOf(8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576)
                                 val currentStepIndex = contextSteps.indexOfFirst { it >= maxContextTokens }.takeIf { it != -1 } ?: 4
                                 DomChatSlider(
@@ -328,9 +297,13 @@ fun ContextBudgetBottomSheet(
                                     onValueChange = { index: Float ->
                                         maxContextTokens = contextSteps[index.toInt().coerceIn(0, contextSteps.lastIndex)]
                                     },
+                                    onValueChangeFinished = { graphReleaseTrigger++ },
                                     valueRange = 0f..7f,
                                     steps = 6,
+                                    label = "Target Context Window Size",
+                                    valueText = "${formatTokens(maxContextTokens)} ($maxContextTokens tokens)",
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Supported for 128k+ / 1M+ context models. Context Meter gauges against this limit.",
                                     fontSize = 11.sp,
@@ -353,30 +326,16 @@ fun ContextBudgetBottomSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Max Response Output Tokens",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) Color.White else Color.Black
-                                    )
-                                    Text(
-                                        text = "$maxResponseTokens tokens",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF59E0B)
-                                    )
-                                }
                                 DomChatSlider(
                                     value = maxResponseTokens.toFloat(),
                                     onValueChange = { newVal: Float -> maxResponseTokens = newVal.toInt() },
+                                    onValueChangeFinished = { graphReleaseTrigger++ },
                                     valueRange = 1024f..16384f,
                                     steps = 14,
+                                    label = "Max Response Output Tokens",
+                                    valueText = "$maxResponseTokens tokens",
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Tokens safely reserved for AI message generation to prevent mid-sentence cutoff.",
                                     fontSize = 11.sp,
@@ -399,24 +358,6 @@ fun ContextBudgetBottomSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Character & System Prompt Budget",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) Color.White else Color.Black
-                                    )
-                                    Text(
-                                        text = "$systemPercent% (~${formatTokens(systemTokens)})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF3B82F6)
-                                    )
-                                }
                                 DomChatSlider(
                                     value = systemPercent.toFloat(),
                                     onValueChange = { newVal: Float ->
@@ -424,8 +365,13 @@ fun ContextBudgetBottomSheet(
                                         // Auto adjust history so sum is ~100
                                         historyPercent = (100 - systemPercent - memoryPercent).coerceIn(20, 85)
                                     },
+                                    onValueChangeFinished = { graphReleaseTrigger++ },
                                     valueRange = 10f..45f,
+                                    activeTrackColorOverride = Color(0xFF3B82F6),
+                                    label = "Character & System Prompt Budget",
+                                    valueText = "$systemPercent% (~${formatTokens(systemTokens)})",
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Allocated to character card definition, user persona, scenario, and prompt presets.",
                                     fontSize = 11.sp,
@@ -448,32 +394,19 @@ fun ContextBudgetBottomSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Chat Message History Budget",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) Color.White else Color.Black
-                                    )
-                                    Text(
-                                        text = "$historyPercent% (~${formatTokens(historyTokens)})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF10B981)
-                                    )
-                                }
                                 DomChatSlider(
                                     value = historyPercent.toFloat(),
                                     onValueChange = { newVal: Float ->
                                         historyPercent = newVal.toInt()
                                         memoryPercent = (100 - systemPercent - historyPercent).coerceIn(5, 40)
                                     },
+                                    onValueChangeFinished = { graphReleaseTrigger++ },
                                     valueRange = 30f..85f,
+                                    activeTrackColorOverride = Color(0xFF10B981),
+                                    label = "Chat Message History Budget",
+                                    valueText = "$historyPercent% (~${formatTokens(historyTokens)})",
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Maximum historical conversational turns packed into prompt before summarization.",
                                     fontSize = 11.sp,
@@ -496,32 +429,19 @@ fun ContextBudgetBottomSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Lorebook & Memory (RAG) Budget",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) Color.White else Color.Black
-                                    )
-                                    Text(
-                                        text = "$memoryPercent% (~${formatTokens(memoryTokens)})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF8B5CF6)
-                                    )
-                                }
                                 DomChatSlider(
                                     value = memoryPercent.toFloat(),
                                     onValueChange = { newVal: Float ->
                                         memoryPercent = newVal.toInt()
                                         historyPercent = (100 - systemPercent - memoryPercent).coerceIn(20, 85)
                                     },
+                                    onValueChangeFinished = { graphReleaseTrigger++ },
                                     valueRange = 5f..35f,
+                                    activeTrackColorOverride = Color(0xFF8B5CF6),
+                                    label = "Lorebook & Memory (RAG) Budget",
+                                    valueText = "$memoryPercent% (~${formatTokens(memoryTokens)})",
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Reserved for dynamic world info entries triggered by keywords and associative memories.",
                                     fontSize = 11.sp,
@@ -623,31 +543,16 @@ fun ContextBudgetBottomSheet(
                                             .fillMaxWidth()
                                             .padding(top = 12.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Compaction Threshold",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (isDark) Color.White else Color.Black
-                                            )
-                                            Text(
-                                                text = "$compactionThreshold%",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                        }
                                         DomChatSlider(
                                             value = compactionThreshold.toFloat(),
                                             onValueChange = { newVal: Float ->
                                                 compactionThreshold = newVal.toInt().coerceIn(50, 95)
                                             },
+                                            onValueChangeFinished = { graphReleaseTrigger++ },
                                             valueRange = 50f..95f,
                                             steps = 44,
+                                            label = "Compaction Threshold",
+                                            valueText = "$compactionThreshold%",
                                         )
                                     }
                                 }
@@ -673,6 +578,7 @@ fun ContextBudgetBottomSheet(
                                     autoPrune = true
                                     enableCompaction = false
                                     compactionThreshold = 75
+                                    graphReleaseTrigger++
                                 }
                             )
                         }
@@ -681,6 +587,7 @@ fun ContextBudgetBottomSheet(
 
                 Spacer(modifier = Modifier.height(30.dp))
             }
+        }
         }
     }
 }

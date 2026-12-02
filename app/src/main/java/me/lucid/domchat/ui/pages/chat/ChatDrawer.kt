@@ -375,10 +375,22 @@ fun ChatDrawerContent(
                             modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
                             containerColor = Color.Transparent,
                             onClick = {
-                                navigateToChatPage(navController)
-                                dismissDrawerAfterSelection()
+                                scope.launch {
+                                    val newConversation = vm.createConversationForAssistant(
+                                        me.lucid.domchat.data.datastore.DEFAULT_ASSISTANT_ID
+                                    )
+                                    navigateToChatPage(
+                                        navController = navController,
+                                        chatId = newConversation.id,
+                                    )
+                                    dismissDrawerAfterSelection()
+                                }
                             },
-                            onHaptic = { haptics.perform(HapticPattern.Tick) },
+                            onHaptic = {
+                                if (presentation == ChatDrawerPresentation.PermanentPane) {
+                                    haptics.perform(HapticPattern.Tick)
+                                }
+                            },
                             icon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Home,
@@ -396,27 +408,37 @@ fun ChatDrawerContent(
                                 navController.navigate(Screen.Menu)
                                 dismissDrawerAfterSelection()
                             },
-                            onHaptic = { haptics.perform(HapticPattern.Tick) },
+                            onHaptic = {
+                                if (presentation == ChatDrawerPresentation.PermanentPane) {
+                                    haptics.perform(HapticPattern.Tick)
+                                }
+                            },
                             icon = { DomChatBarChartIcon(contentDescription = null, tint = if (isDark) Color(0xFFF2F2F7) else Color.Unspecified) },
                         )
-                        DomChatDrawerQuickAction(
-                            label = "JanitorAI Hub",
-                            modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
-                            containerColor = Color.Transparent,
-                            onClick = {
-                                navController.navigate(Screen.SettingJanitor)
-                                dismissDrawerAfterSelection()
-                            },
-                            onHaptic = { haptics.perform(HapticPattern.Tick) },
-                            icon = {
-                                Image(
-                                    painter = painterResource(id = R.drawable.janitorai_logo),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
-                                    contentScale = ContentScale.Fit,
-                                )
-                            },
-                        )
+                        if (settings.displaySetting.enableJanitorHub) {
+                            DomChatDrawerQuickAction(
+                                label = "JanitorAI Hub",
+                                modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
+                                containerColor = Color.Transparent,
+                                onClick = {
+                                    navController.navigate(Screen.SettingJanitor())
+                                    dismissDrawerAfterSelection()
+                                },
+                                onHaptic = {
+                                    if (presentation == ChatDrawerPresentation.PermanentPane) {
+                                        haptics.perform(HapticPattern.Tick)
+                                    }
+                                },
+                                icon = {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.janitorai_logo),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                },
+                            )
+                        }
                         DomChatDrawerQuickAction(
                             label = "Character Hub",
                             modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
@@ -425,7 +447,11 @@ fun ChatDrawerContent(
                                 navController.navigate(Screen.CharacterHub)
                                 dismissDrawerAfterSelection()
                             },
-                            onHaptic = { haptics.perform(HapticPattern.Tick) },
+                            onHaptic = {
+                                if (presentation == ChatDrawerPresentation.PermanentPane) {
+                                    haptics.perform(HapticPattern.Tick)
+                                }
+                            },
                             icon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Group,
@@ -466,7 +492,9 @@ fun ChatDrawerContent(
                                     specularBrush = if (isDark) LiquidGlassTokens.SpecularBorderSubtle else LiquidGlassTokens.LightSpecularBorder,
                                 )
                                 .clickable {
-                                    haptics.perform(HapticPattern.Pop)
+                                    if (presentation == ChatDrawerPresentation.PermanentPane) {
+                                        haptics.perform(HapticPattern.Pop)
+                                    }
                                     // Await drawer close animation completion before opening the
                                     // assistant picker so drawer sliding and sheet loading do not
                                     // fight on the UI thread.
@@ -608,6 +636,7 @@ fun ChatDrawerContent(
                     onValueChange = onUpdate,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                     placeholder = { Text(stringResource(R.string.chat_page_nickname_placeholder)) },
                     shape = me.lucid.domchat.ui.theme.AppShapes.InputField
                 )

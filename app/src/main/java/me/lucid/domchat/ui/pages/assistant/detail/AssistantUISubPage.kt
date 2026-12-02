@@ -299,23 +299,15 @@ private fun FontSizeSettingItem(
         }
 
         if (value != null) {
-            Row(
+            DomChatSlider(
+                value = value,
+                onValueChange = { onValueChange(it) },
+                valueRange = 0.5f..2f,
+                steps = 11,
+                label = stringResource(R.string.setting_display_page_font_size_title),
+                valueText = "${(value * 100).toInt()}%",
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DomChatSlider(
-                    value = value,
-                    onValueChange = { onValueChange(it) },
-                    valueRange = 0.5f..2f,
-                    steps = 11,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${(value * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
+            )
         }
     }
 }

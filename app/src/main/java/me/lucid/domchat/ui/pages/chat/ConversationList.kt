@@ -482,6 +482,7 @@ fun ConversationList(
                                 value = editedTitle,
                                 onValueChange = { editedTitle = it },
                                 singleLine = true,
+                                keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                 shape = inputShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1124,9 +1125,11 @@ fun ConversationListPage() {
     }
 }
 
+private val CONVERSATION_WHITESPACE_REGEX = Regex("\\s+")
+
 private fun truncateAfterWords(text: String, maxWords: Int = 3): String {
     val trimmed = text.trim()
-    val words = trimmed.split(Regex("\\s+"))
+    val words = trimmed.split(CONVERSATION_WHITESPACE_REGEX)
     return if (words.size > maxWords) {
         words.take(maxWords).joinToString(" ") + "..."
     } else {

@@ -180,6 +180,7 @@ fun AssistantDetailPage(
     val context = LocalContext.current
 
     val scope = rememberCoroutineScope()
+    val haptics = rememberPremiumHaptics()
 
     // Export state
     var showExportMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -342,7 +343,10 @@ fun AssistantDetailPage(
                             exit = fadeOut()
                         ) {
                             Box {
-                                IconButton(onClick = { showExportMenu = true }) {
+                                IconButton(onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    showExportMenu = true
+                                }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Upload,
                                         contentDescription = stringResource(R.string.assistant_detail_export),
@@ -361,6 +365,7 @@ fun AssistantDetailPage(
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.assistant_detail_export_lastchat_bundle)) },
                                         onClick = {
+                                            haptics.perform(HapticPattern.Pop)
                                             showExportMenu = false
                                             if (hasMemories || hasLorebooks) {
                                                 showExportOptionsDialog = true
@@ -378,6 +383,7 @@ fun AssistantDetailPage(
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.assistant_detail_export_card_json)) },
                                         onClick = {
+                                            haptics.perform(HapticPattern.Pop)
                                             showExportMenu = false
                                             pendingExportMode = "card_v2"
                                             val fileName = AssistantExportImport.getSuggestedFileName(assistant, "card_v2")
@@ -391,6 +397,7 @@ fun AssistantDetailPage(
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.assistant_detail_export_card_png)) },
                                         onClick = {
+                                            haptics.perform(HapticPattern.Pop)
                                             showExportMenu = false
                                             val fileName = AssistantExportImport.getSuggestedFileName(assistant, "card_v2_png")
                                             runCatching {

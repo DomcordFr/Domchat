@@ -398,6 +398,7 @@ private fun CustomPromptContent(
             value = prompt,
             onValueChange = onPromptChange,
             modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
             placeholder = {
                 Text(stringResource(R.string.text_selection_custom_placeholder))
             },

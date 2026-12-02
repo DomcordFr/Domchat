@@ -272,7 +272,7 @@ class SettingsStore(
                             val decoded = decodePreferenceValue(
                                 json,
                                 DisplaySetting(),
-                            ).normalizeFontSettings()
+                            ).normalizeFontSettings().normalizeChatPresets()
                             lastDisplaySettingJson = json
                             cachedDisplaySetting = decoded
                             decoded

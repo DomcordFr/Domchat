@@ -104,6 +104,8 @@ private fun AvatarContent(
                 val avatarRequest = remember(value.url, context) {
                     coil3.request.ImageRequest.Builder(context)
                         .data(value.url)
+                        .size(256, 256)
+                        .precision(coil3.size.Precision.EXACT)
                         .crossfade(false)
                         .build()
                 }
@@ -112,6 +114,7 @@ private fun AvatarContent(
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 )
             }
 
@@ -132,11 +135,20 @@ private fun AvatarContent(
                 val safeId = remember(value.id, context) {
                     safeDrawableResId(context, value.id, me.lucid.domchat.R.drawable.default_generical_pfp)
                 }
+                val resRequest = remember(safeId, context) {
+                    coil3.request.ImageRequest.Builder(context)
+                        .data(safeId)
+                        .size(256, 256)
+                        .precision(coil3.size.Precision.EXACT)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = safeId,
+                    model = resRequest,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 )
             }
 

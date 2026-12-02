@@ -278,12 +278,15 @@ class ResponseAPI(
             }
             if (params.maxTokens != null) put("max_output_tokens", params.maxTokens)
 
-            // system instructions
-            if (messages.any { it.role == MessageRole.SYSTEM }) {
-                val parts = messages.first { it.role == MessageRole.SYSTEM }.parts
-                put(
-                    "instructions",
-                    parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
+            // system instructions: merge all leading SYSTEM messages
+            val leadingSystemText = messages
+                .takeWhile { it.role == MessageRole.SYSTEM }
+                .flatMap { it.parts.filterIsInstance<UIMessagePart.Text>() }
+                .map { it.text }
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+            if (leadingSystemText.isNotBlank()) {
+                put("instructions", leadingSystemText)
             }
 
             // messages
@@ -324,9 +327,10 @@ class ResponseAPI(
     }
 
     private fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
-        val uploadable = messages.filter {
-            it.isValidToUpload() && it.role != MessageRole.SYSTEM
-        }
+        val uploadable = messages
+            .dropWhile { it.role == MessageRole.SYSTEM }
+            .filter { it.isValidToUpload() }
+            .map { msg -> if (msg.role == MessageRole.SYSTEM) msg.copy(role = MessageRole.USER) else msg }
         var i = 0
         while (i < uploadable.size) {
             val message = uploadable[i]

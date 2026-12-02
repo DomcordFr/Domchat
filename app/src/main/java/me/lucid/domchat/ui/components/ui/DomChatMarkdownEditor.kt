@@ -302,18 +302,15 @@ fun DomChatMarkdownEditor(
         }
 
         // Markdown Toolbar (displayed inside Write tab without height collapse)
+        val toolbarShape = remember { RoundedCornerShape(12.dp) }
+        val editorAreaShape = remember { RoundedCornerShape(14.dp) }
         @Composable
         fun MarkdownEditorToolbar() {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(12.dp),
-                        borderWidth = 0.5.dp,
-                        fillColor = Color(0xFF000000).copy(alpha = 0.40f)
-                    ),
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Transparent
+                modifier = Modifier.fillMaxWidth(),
+                shape = toolbarShape,
+                color = Color(0xFF000000),
+                border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
             ) {
                 Row(
                     modifier = Modifier
@@ -539,15 +536,10 @@ fun DomChatMarkdownEditor(
                     MarkdownEditorToolbar()
                 } else {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(
-                                shape = RoundedCornerShape(12.dp),
-                                borderWidth = 0.5.dp,
-                                fillColor = Color(0xFF000000).copy(alpha = 0.40f)
-                            ),
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = toolbarShape,
+                        color = Color(0xFF000000),
+                        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
                     ) {
                         Row(
                             modifier = Modifier
@@ -589,11 +581,11 @@ fun DomChatMarkdownEditor(
             targetState = selectedTab,
             transitionSpec = {
                 if (targetState == 1) {
-                    (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { it / 2 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { -it / 2 } + fadeOut(tween(160)))
+                    (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 210f)) { it / 2 } + fadeIn(tween(300))) togetherWith
+                    (slideOutHorizontally(spring(dampingRatio = 0.88f, stiffness = 230f)) { -it / 2 } + fadeOut(tween(220)))
                 } else {
-                    (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { -it / 2 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { it / 2 } + fadeOut(tween(160)))
+                    (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 210f)) { -it / 2 } + fadeIn(tween(300))) togetherWith
+                    (slideOutHorizontally(spring(dampingRatio = 0.88f, stiffness = 230f)) { it / 2 } + fadeOut(tween(220)))
                 }.using(
                     SizeTransform(clip = false) { _, _ -> snap() }
                 )
@@ -608,12 +600,11 @@ fun DomChatMarkdownEditor(
                         .fillMaxWidth()
                         .heightIn(min = (minLines * 24).dp)
                         .onFocusChanged { isFocused = it.isFocused }
-                        .liquidGlassSurface(
-                            shape = AppShapes.CardLarge,
-                            borderWidth = 0.5.dp,
-                            fillColor = Color(0xFF000000).copy(alpha = 0.45f)
-                        ),
+                        .clip(editorAreaShape)
+                        .background(Color(0xFF000000), editorAreaShape)
+                        .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, editorAreaShape),
                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = minLines),
+                    keyboardOptions = SentenceCapitalizationKeyboardOptions,
                     colors = appFieldColors(),
                     placeholder = {
                         Text(
@@ -622,7 +613,7 @@ fun DomChatMarkdownEditor(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
-                    shape = AppShapes.CardLarge,
+                    shape = editorAreaShape,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         fontFamily = FontFamily.Monospace,
                         color = Color.White,
@@ -633,14 +624,10 @@ fun DomChatMarkdownEditor(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = (minLines * 24).dp)
-                        .liquidGlassSurface(
-                            shape = AppShapes.CardLarge,
-                            borderWidth = 0.5.dp,
-                            fillColor = Color(0xFF000000).copy(alpha = 0.45f)
-                        ),
-                    shape = AppShapes.CardLarge,
-                    color = Color.Transparent
+                        .heightIn(min = (minLines * 24).dp),
+                    shape = editorAreaShape,
+                    color = Color(0xFF000000),
+                    border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
                 ) {
                     Box(modifier = Modifier.padding(16.dp)) {
                         val previewText = textFieldState.text.toString()

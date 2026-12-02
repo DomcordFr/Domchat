@@ -14,6 +14,7 @@ import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassBubbleSurface
 import me.lucid.domchat.ui.theme.liquidInteractiveGlass
 import me.lucid.domchat.utils.safeDrawableResId
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +24,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -74,10 +76,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -163,7 +167,10 @@ import me.lucid.domchat.utils.openAttachmentUri
 import me.lucid.domchat.data.datastore.withAssistantOverrides
 import me.lucid.domchat.data.datastore.getEffectiveTTSProvider
 import me.lucid.domchat.data.datastore.getActivePersona
+import me.lucid.domchat.data.datastore.getActiveRegexRules
 import me.lucid.ai.core.MessageRole as AIMessageRole
+
+private val BUBBLE_NAME_WHITESPACE_REGEX = Regex("\\s+")
 
 private val rpFormattedTextCache = object : android.util.LruCache<String, String>(2 * 1024 * 1024) {
     override fun sizeOf(key: String, value: String): Int =
@@ -180,6 +187,8 @@ internal fun clearRpFormattedTextCache() {
  * and resets cleanly when recycled by LazyColumn, avoiding layout-phase state
  * mutations or snapshotFlow frame lag on line wraps.
  */
+private val SmoothSwipeEasing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.88f, 0.24f, 1f)
+
 private fun Modifier.smoothExpandingHeight(enabled: Boolean = true): Modifier =
     if (enabled) this.then(SmoothExpandingHeightElement) else this
 
@@ -235,8 +244,8 @@ private class SmoothExpandingHeightNode : Modifier.Node(), LayoutModifierNode {
                 data.anim.animateTo(
                     targetValue = targetHeight.toFloat(),
                     animationSpec = spring(
-                        dampingRatio = 0.76f,
-                        stiffness = if (targetHeight > data.anim.value) 260f else 300f,
+                        dampingRatio = 0.72f,
+                        stiffness = if (targetHeight > data.anim.value) 210f else 240f,
                     ),
                 )
             }
@@ -256,31 +265,53 @@ private fun rememberFormattedMessageText(
     scope: me.lucid.domchat.data.model.AssistantAffectScope,
     isStreaming: Boolean
 ): String {
+    val displaySetting = LocalDisplaySetting.current
+    val activeRegexRules = remember(displaySetting.globalRegexes, displaySetting.chatPresets, displaySetting.activeChatPresetId) {
+        displaySetting.getActiveRegexRules()
+    }
+    val placementCode = if (scope == me.lucid.domchat.data.model.AssistantAffectScope.USER) {
+        me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT
+    } else {
+        me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_AI_OUTPUT
+    }
+
     if (!isStreaming) {
-        val assistantKey = remember(assistant, scope) {
+        val assistantKey = remember(assistant, scope, activeRegexRules) {
+            val globalSig = activeRegexRules.hashCode()
             if (assistant == null) {
-                "null"
+                "null:$globalSig"
             } else {
                 val regexSig = assistant.regexes.hashCode()
-                "${assistant.id}:${assistant.effectiveChatName}:$regexSig"
+                "${assistant.id}:${assistant.effectiveChatName}:$regexSig:$globalSig"
             }
         }
         return remember(rawText, assistantKey, userNickname, scope) {
             val cacheKey = "${scope.ordinal}:${userNickname.hashCode()}:${assistantKey.hashCode()}:${rawText.length}:${rawText.hashCode()}:$rawText"
-            rpFormattedTextCache.get(cacheKey) ?: formatRoleplayTextWithCdnImages(
-                cleanHtmlImgToMarkdown(
-                    rawText.trimStart()
-                        .replacePersonaPlaceholders(
-                            assistant = assistant,
-                            userNickname = userNickname,
-                        )
-                        .replaceRegexes(
-                            assistant = assistant,
-                            scope = scope,
-                            visual = true,
-                        )
+            rpFormattedTextCache.get(cacheKey) ?: run {
+                val baseFormatted = formatRoleplayTextWithCdnImages(
+                    cleanHtmlImgToMarkdown(
+                        rawText.trimStart()
+                            .replacePersonaPlaceholders(
+                                assistant = assistant,
+                                userNickname = userNickname,
+                            )
+                            .replaceRegexes(
+                                assistant = assistant,
+                                scope = scope,
+                                visual = true,
+                                userNickname = userNickname,
+                            )
+                    )
                 )
-            ).also { formatted ->
+                me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                    text = baseFormatted,
+                    rules = activeRegexRules,
+                    targetPlacement = placementCode,
+                    stage = me.lucid.domchat.utils.RegexApplyStage.DISPLAY,
+                    charName = assistant?.effectiveChatName.orEmpty(),
+                    userName = userNickname,
+                )
+            }.also { formatted ->
                 if (cacheKey.length <= 16_384) {
                     rpFormattedTextCache.put(cacheKey, formatted)
                 }
@@ -288,12 +319,17 @@ private fun rememberFormattedMessageText(
         }
     }
 
-    val needsFormatting = remember(assistant, rawText) {
+    val needsFormatting = remember(assistant, rawText, activeRegexRules) {
         !assistant?.regexes.isNullOrEmpty() ||
+            activeRegexRules.any { it.enabled && it.markdownOnly } ||
             rawText.contains("<img", ignoreCase = true) ||
             rawText.contains("{{") ||
+            rawText.contains("{user", ignoreCase = true) ||
+            rawText.contains("{char", ignoreCase = true) ||
+            rawText.contains("{bot}", ignoreCase = true) ||
             rawText.contains("<char>", ignoreCase = true) ||
             rawText.contains("<user>", ignoreCase = true) ||
+            rawText.contains("<bot>", ignoreCase = true) ||
             rawText.contains("http", ignoreCase = true)
     }
     if (!needsFormatting) {
@@ -308,9 +344,10 @@ private fun rememberFormattedMessageText(
         assistant,
         userNickname,
         scope,
+        activeRegexRules,
     ) {
         val formatted = withContext(Dispatchers.Default) {
-            formatRoleplayTextWithCdnImages(
+            val baseFormatted = formatRoleplayTextWithCdnImages(
                 cleanHtmlImgToMarkdown(
                     rawText.trimStart()
                         .replacePersonaPlaceholders(
@@ -321,8 +358,17 @@ private fun rememberFormattedMessageText(
                             assistant = assistant,
                             scope = scope,
                             visual = true,
+                            userNickname = userNickname,
                         )
                 )
+            )
+            me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                text = baseFormatted,
+                rules = activeRegexRules,
+                targetPlacement = placementCode,
+                stage = me.lucid.domchat.utils.RegexApplyStage.DISPLAY,
+                charName = assistant?.effectiveChatName.orEmpty(),
+                userName = userNickname,
             )
         }
         value = formatted
@@ -1254,9 +1300,10 @@ internal fun deriveActivityState(
         )
     }
     
-    // Check if we have any text AFTER the last tool activity
-    if (hasRecentText) {
-        // Text is being generated after all tools completed - show "Replying" state
+    // Check if we have any text AFTER the last tool activity, or if reasoning/tools already completed
+    // and we are waiting for the first response text tokens to arrive.
+    if (hasRecentText || reasoningParts.isNotEmpty() || toolCalls.isNotEmpty()) {
+        // Text is being generated (or about to start after reasoning/tools) - show "Replying" state
         return ActivityState.Replying
     }
 
@@ -1395,6 +1442,8 @@ fun ChatMessageTurn(
                     onEdit = { onEdit(actionTargetNode) },
                     onCopy = { context.copyMessageToClipboard(group.lastNode.currentMessage) },
                     onRegenerate = { onRegenerate(group.lastNode) },
+                    onDelete = { onDelete(actionTargetNode) },
+                    onFork = { onFork(actionTargetNode) },
                     onOpenMenu = { showActionsSheet = true },
                     onUpdate = onUpdate,
                     showRegenerate = showRegenerate,
@@ -1458,6 +1507,8 @@ fun ChatMessageTurn(
                     onAddCustomGreeting = onAddCustomGreeting,
                     onEdit = onEdit,
                     onDeleteSwipe = onDeleteSwipe,
+                    onDelete = onDelete,
+                    onFork = onFork,
                     modifier = modifier
                 )
             }
@@ -1538,6 +1589,8 @@ private fun UserMessageTurn(
     onEdit: () -> Unit = {},
     onCopy: () -> Unit,
     onRegenerate: () -> Unit,
+    onDelete: () -> Unit = {},
+    onFork: () -> Unit = {},
     onOpenMenu: () -> Unit,
     onUpdate: (MessageNode) -> Unit,
     showRegenerate: Boolean,
@@ -1757,9 +1810,14 @@ private fun UserMessageTurn(
                     }
                 ) {
                     val chatAnimationsEnabled = LocalChatAnimationsEnabled.current
-                    var hasAnimated by remember(node.id) { mutableStateOf(isHistoryTurn) }
-                    var isRevealing by remember(node.id) { mutableStateOf(!isHistoryTurn && !hasAnimated) }
-                    LaunchedEffect(node.id) {
+                    val revealKey = "user:${node.id}:$partIndex"
+                    var hasAnimated by remember(revealKey) {
+                        mutableStateOf(
+                            isHistoryTurn || !me.lucid.domchat.ui.motion.MessageRevealPlayed.markIfNew(revealKey)
+                        )
+                    }
+                    var isRevealing by remember(revealKey) { mutableStateOf(!hasAnimated) }
+                    LaunchedEffect(revealKey) {
                         if (!hasAnimated) {
                             // Safety timeout so state eventually settles even if scrolled away
                             kotlinx.coroutines.delay(8000L)
@@ -1784,6 +1842,7 @@ private fun UserMessageTurn(
                             paragraphSpacing = 12.dp,
                             streamingTextReveal = isRevealing,
                             freshReveal = isRevealing,
+                            oneShotReveal = isRevealing,
                             displaySetting = effectiveDisplay,
                             onRevealComplete = {
                                 hasAnimated = true
@@ -1798,12 +1857,12 @@ private fun UserMessageTurn(
                                 targetState = node.selectIndex,
                                 transitionSpec = {
                                     val forward = targetState >= initialState
-                                    (slideInHorizontally(animationSpec = tween(280, easing = LinearOutSlowInEasing)) { width ->
-                                        if (forward) (width * 0.35f).toInt() else (-width * 0.35f).toInt()
-                                    } + fadeIn(animationSpec = tween(280, easing = LinearOutSlowInEasing))) togetherWith
-                                    (slideOutHorizontally(animationSpec = tween(220, easing = FastOutLinearInEasing)) { width ->
-                                        if (forward) (-width * 0.35f).toInt() else (width * 0.35f).toInt()
-                                    } + fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing))) using
+                                    (slideInHorizontally(animationSpec = tween(420, easing = SmoothSwipeEasing)) { width ->
+                                        if (forward) (width * 0.24f).toInt() else (-width * 0.24f).toInt()
+                                    } + fadeIn(animationSpec = tween(380, delayMillis = 45, easing = SmoothSwipeEasing))) togetherWith
+                                    (slideOutHorizontally(animationSpec = tween(320, easing = FastOutSlowInEasing)) { width ->
+                                        if (forward) (-width * 0.18f).toInt() else (width * 0.18f).toInt()
+                                    } + fadeOut(animationSpec = tween(260, easing = FastOutSlowInEasing))) using
                                     SizeTransform(clip = false) { _, _ -> snap() }
                                 },
                                 label = "UserMessageVersionAnimatedContent"
@@ -1896,6 +1955,42 @@ private fun UserMessageTurn(
                     }
                 }
                 
+                // Delete button
+                Box(
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable {
+                            haptics.perform(HapticPattern.Pop)
+                            onDelete()
+                        }
+                        .padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.delete),
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White
+                    )
+                }
+
+                // Fork button
+                Box(
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable {
+                            haptics.perform(HapticPattern.Pop)
+                            onFork()
+                        }
+                        .padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.CallSplit,
+                        contentDescription = stringResource(R.string.create_fork),
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White
+                    )
+                }
+
                 // More options button
                 Box(
                     modifier = Modifier
@@ -1963,6 +2058,8 @@ private fun AssistantMessageTurn(
     onAddCustomGreeting: () -> Unit = {},
     onEdit: ((MessageNode) -> Unit)? = null,
     onDeleteSwipe: ((UIMessage) -> Unit)? = null,
+    onDelete: (MessageNode) -> Unit = {},
+    onFork: (MessageNode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isTimelineLive = loading && isLastTurn
@@ -2017,6 +2114,10 @@ private fun AssistantMessageTurn(
     
     // Get avatar info
     val avatarName = assistant?.effectiveChatName ?: model?.displayName ?: defaultAssistantName
+    val displayBubbleName = remember(avatarName) {
+        val words = avatarName.trim().split(BUBBLE_NAME_WHITESPACE_REGEX).filter { it.isNotEmpty() }
+        if (words.size > 3) words.take(3).joinToString(" ") + "..." else avatarName
+    }
     val avatarValue = assistant?.avatar ?: Avatar.Dummy
     var previewBotAvatarUrl by remember { mutableStateOf<String?>(null) }
     val onBotAvatarClick: () -> Unit = {
@@ -2044,11 +2145,15 @@ private fun AssistantMessageTurn(
     val latestVersionIndices by androidx.compose.runtime.rememberUpdatedState(versionIndices)
     val latestCurrentVersionPos by androidx.compose.runtime.rememberUpdatedState(currentVersionPos)
     val latestIsIntroMessage by androidx.compose.runtime.rememberUpdatedState(isIntroMessage)
+    val latestCanGenerateAlternate by androidx.compose.runtime.rememberUpdatedState(showRegenerate && isLastTurn)
     val latestOnUpdate by androidx.compose.runtime.rememberUpdatedState(onUpdate)
     val latestOnRegenerate by androidx.compose.runtime.rememberUpdatedState(onRegenerate)
     val latestOnAddCustomGreeting by androidx.compose.runtime.rememberUpdatedState(onAddCustomGreeting)
 
-    val assistantSwipeModifier = if (!loading && !isIntroLocked) {
+    val allowSwipeGesture = !loading && !isIntroLocked && (
+        versionIndices.size > 1 || (showRegenerate && isLastTurn) || isIntroMessage
+    )
+    val assistantSwipeModifier = if (allowSwipeGesture) {
         Modifier.pointerInput(assistantNode.id) {
             var totalDrag = 0f
             detectHorizontalDragGestures(
@@ -2072,10 +2177,11 @@ private fun AssistantMessageTurn(
                             latestOnUpdate(latestAssistantNode.copy(selectIndex = targetIndex))
                         }
                     } else if (totalDrag < -swipeThresholdPx && pos >= indices.lastIndex) {
-                        haptics.perform(HapticPattern.Pop)
                         if (latestIsIntroMessage) {
+                            haptics.perform(HapticPattern.Pop)
                             latestOnAddCustomGreeting()
-                        } else {
+                        } else if (latestCanGenerateAlternate) {
+                            haptics.perform(HapticPattern.Pop)
                             latestOnRegenerate()
                         }
                     }
@@ -2199,6 +2305,11 @@ private fun AssistantMessageTurn(
                     ) {
                         val userNickname = effectiveDisplay.getActivePersona().name
                         val isStreaming = loading && targetIdx == assistantNode.selectIndex && index == activeTextParts.lastIndex
+                        val shouldFreshReveal = remember(assistantNode.id, targetIdx, index) {
+                            isStreaming && me.lucid.domchat.ui.motion.MessageRevealPlayed.markIfNew(
+                                "assistant:${assistantNode.id}:$targetIdx:$index"
+                            )
+                        }
                         val displayContent = rememberFormattedMessageText(
                             rawText = part.text,
                             assistant = assistant,
@@ -2214,6 +2325,7 @@ private fun AssistantMessageTurn(
                                 content = displayContent,
                                 paragraphSpacing = 12.dp,
                                 streamingTextReveal = isStreaming,
+                                freshReveal = shouldFreshReveal,
                                 displaySetting = effectiveDisplay,
                                 onRevealComplete = {
                                     if (index == activeTextParts.lastIndex) {
@@ -2222,6 +2334,8 @@ private fun AssistantMessageTurn(
                                 },
                                 onExpandedStreamingCodeBlockChanged = {
                                     onExpandedStreamingCodeBlockChanged?.invoke()
+                                },
+                                onStreamingRevealTick = {
                                     onStreamingRevealTick?.invoke()
                                 },
                                 onClickCitation = { id -> onCitationClick(id) }
@@ -2266,6 +2380,11 @@ private fun AssistantMessageTurn(
                     activeTextParts.forEachIndexed { index, part ->
                         val userNickname = effectiveDisplay.getActivePersona().name
                         val isStreaming = loading && targetIdx == assistantNode.selectIndex && index == activeTextParts.lastIndex
+                        val shouldFreshReveal = remember(assistantNode.id, targetIdx, index) {
+                            isStreaming && me.lucid.domchat.ui.motion.MessageRevealPlayed.markIfNew(
+                                "assistant:${assistantNode.id}:$targetIdx:$index"
+                            )
+                        }
                         val displayContent = rememberFormattedMessageText(
                             rawText = part.text,
                             assistant = assistant,
@@ -2278,6 +2397,7 @@ private fun AssistantMessageTurn(
                             content = displayContent,
                             paragraphSpacing = 12.dp,
                             streamingTextReveal = isStreaming,
+                            freshReveal = shouldFreshReveal,
                             displaySetting = effectiveDisplay,
                             onRevealComplete = {
                                 if (index == activeTextParts.lastIndex) {
@@ -2286,6 +2406,8 @@ private fun AssistantMessageTurn(
                             },
                             onExpandedStreamingCodeBlockChanged = {
                                 onExpandedStreamingCodeBlockChanged?.invoke()
+                            },
+                            onStreamingRevealTick = {
                                 onStreamingRevealTick?.invoke()
                             },
                             onClickCitation = { id -> onCitationClick(id) },
@@ -2339,7 +2461,9 @@ private fun AssistantMessageTurn(
                             blurRadius = 3f
                         )
                         Text(
-                            text = avatarName,
+                            text = displayBubbleName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 shadow = textShadow
@@ -2433,7 +2557,9 @@ private fun AssistantMessageTurn(
                                 blurRadius = 3f
                             )
                             Text(
-                                text = avatarName,
+                                text = displayBubbleName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     shadow = textShadow
@@ -2479,7 +2605,9 @@ private fun AssistantMessageTurn(
                     }
                     if (showModelName) {
                         Text(
-                            text = avatarName,
+                            text = displayBubbleName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.graphicsLayer { alpha = nameAlpha }
@@ -2610,13 +2738,13 @@ private fun AssistantMessageTurn(
                             targetState = assistantNode.selectIndex,
                             transitionSpec = {
                                 val forward = targetState >= initialState
-                                (fadeIn(animationSpec = tween(240, delayMillis = 50, easing = LinearOutSlowInEasing)) +
-                                    slideInHorizontally(animationSpec = tween(260, easing = LinearOutSlowInEasing)) { width ->
-                                        if (forward) (width * 0.14f).toInt() else (-width * 0.14f).toInt()
+                                (fadeIn(animationSpec = tween(380, delayMillis = 45, easing = SmoothSwipeEasing)) +
+                                    slideInHorizontally(animationSpec = tween(420, easing = SmoothSwipeEasing)) { width ->
+                                        if (forward) (width * 0.22f).toInt() else (-width * 0.22f).toInt()
                                     }) togetherWith
-                                (fadeOut(animationSpec = tween(150, easing = FastOutLinearInEasing)) +
-                                    slideOutHorizontally(animationSpec = tween(180, easing = FastOutLinearInEasing)) { width ->
-                                        if (forward) (-width * 0.14f).toInt() else (width * 0.14f).toInt()
+                                (fadeOut(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(animationSpec = tween(320, easing = FastOutSlowInEasing)) { width ->
+                                        if (forward) (-width * 0.16f).toInt() else (width * 0.16f).toInt()
                                     }) using
                                 SizeTransform(clip = false) { _, _ -> snap() }
                             },
@@ -2637,6 +2765,11 @@ private fun AssistantMessageTurn(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 versionTextParts.forEachIndexed { index, part ->
                                     val isPartStreaming = isStreaming && index == versionTextParts.lastIndex
+                                    val shouldFreshReveal = remember(assistantNode.id, targetIdx, index) {
+                                        isPartStreaming && me.lucid.domchat.ui.motion.MessageRevealPlayed.markIfNew(
+                                            "assistant:${assistantNode.id}:$targetIdx:$index"
+                                        )
+                                    }
                                     val displayContent = rememberFormattedMessageText(
                                         rawText = part.text,
                                         assistant = assistant,
@@ -2649,6 +2782,7 @@ private fun AssistantMessageTurn(
                                         content = displayContent,
                                         paragraphSpacing = 12.dp,
                                         streamingTextReveal = isPartStreaming,
+                                        freshReveal = shouldFreshReveal,
                                         displaySetting = effectiveDisplay,
                                         onRevealComplete = {
                                             if (index == versionTextParts.lastIndex) {
@@ -2657,6 +2791,8 @@ private fun AssistantMessageTurn(
                                         },
                                         onExpandedStreamingCodeBlockChanged = {
                                             onExpandedStreamingCodeBlockChanged?.invoke()
+                                        },
+                                        onStreamingRevealTick = {
                                             onStreamingRevealTick?.invoke()
                                         },
                                         onClickCitation = { id -> onCitationClick(id) }
@@ -2672,15 +2808,17 @@ private fun AssistantMessageTurn(
                 targetState = assistantNode.selectIndex,
                 transitionSpec = {
                     val forward = targetState >= initialState
-                    (fadeIn(animationSpec = tween(240, delayMillis = 50, easing = LinearOutSlowInEasing)) +
-                        slideInHorizontally(animationSpec = tween(260, easing = LinearOutSlowInEasing)) { width ->
-                            if (forward) (width * 0.14f).toInt() else (-width * 0.14f).toInt()
+                    (fadeIn(animationSpec = tween(380, delayMillis = 45, easing = SmoothSwipeEasing)) +
+                        slideInHorizontally(animationSpec = tween(420, easing = SmoothSwipeEasing)) { width ->
+                            if (forward) (width * 0.22f).toInt() else (-width * 0.22f).toInt()
                         }) togetherWith
-                    (fadeOut(animationSpec = tween(150, easing = FastOutLinearInEasing)) +
-                        slideOutHorizontally(animationSpec = tween(180, easing = FastOutLinearInEasing)) { width ->
-                            if (forward) (-width * 0.14f).toInt() else (width * 0.14f).toInt()
+                    (fadeOut(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                        slideOutHorizontally(animationSpec = tween(320, easing = FastOutSlowInEasing)) { width ->
+                            if (forward) (-width * 0.16f).toInt() else (width * 0.16f).toInt()
                         }) using
-                    SizeTransform(clip = false)
+                    SizeTransform(clip = false) { _, _ ->
+                        spring(dampingRatio = 0.72f, stiffness = 220f)
+                    }
                 },
                 contentAlignment = Alignment.TopStart,
                 label = "assistant_version_content_switch"
@@ -2730,7 +2868,7 @@ private fun AssistantMessageTurn(
                     onRegenerate = onRegenerate,
                     node = group.nodeWithMostVersions,
                     onUpdate = onUpdate,
-                    showRegenerate = showRegenerate,
+                    showRegenerate = showRegenerate && isLastTurn,
                     onOpenActionSheet = onOpenActionSheet,
                     onEditLorebookEntry = onEditLorebookEntry,
                     onModeClick = onModeClick,
@@ -2741,6 +2879,8 @@ private fun AssistantMessageTurn(
                     isIntroMessage = isIntroMessage,
                     onAddCustomGreeting = onAddCustomGreeting,
                     onDeleteSwipe = onDeleteSwipe,
+                    onDelete = { onDelete(group.lastNode) },
+                    onFork = { onFork(group.lastNode) },
                 )
             }
         }

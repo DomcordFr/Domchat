@@ -27,6 +27,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.Flow
@@ -124,6 +125,8 @@ import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.datastore.SettingsStore
 import me.lucid.domchat.data.datastore.findModelById
 import me.lucid.domchat.data.datastore.findProvider
+import me.lucid.domchat.data.datastore.getActivePersona
+import me.lucid.domchat.data.datastore.getActiveRegexRules
 import me.lucid.domchat.data.datastore.getCurrentAssistant
 import me.lucid.domchat.data.datastore.resolveConversationContext
 import me.lucid.domchat.data.model.AssistantAffectScope
@@ -189,6 +192,32 @@ private data class AssistantRegenerationContext(
     val versionTag: String,
     val previousSelectIndex: Int,
 )
+
+internal fun formatCharacterChatTitle(displayName: String): String {
+    val cleaned = displayName.trim().replace(Regex("\\s+"), " ")
+    if (cleaned.isBlank()) return ""
+    val words = cleaned.split(" ")
+    return when {
+        words.size > 3 -> {
+            val threeWords = words.take(3).joinToString(" ")
+            val prefix = if (threeWords.length > 24) words.take(2).joinToString(" ") else threeWords
+            "${prefix.trimEnd(',', '.', ';', ':', '-', '!', '?')}..."
+        }
+        cleaned.length > 26 -> {
+            if (words.size == 3) {
+                val twoWords = words.take(2).joinToString(" ")
+                if (twoWords.length <= 24) {
+                    "${twoWords.trimEnd(',', '.', ';', ':', '-', '!', '?')}..."
+                } else {
+                    "${cleaned.take(23).trimEnd()}..."
+                }
+            } else {
+                "${cleaned.take(23).trimEnd()}..."
+            }
+        }
+        else -> cleaned
+    }
+}
 
 internal fun shouldPreserveInMemoryConversation(
     conversation: Conversation?,
@@ -535,6 +564,27 @@ internal fun UIMessage.hasDurableAssistantProgress(): Boolean {
     }
 }
 
+/**
+ * Returns true if this assistant message has actual visible response output
+ * (text, media, or tool activity) rather than being blank or reasoning-only.
+ */
+internal fun UIMessage.hasVisibleAssistantOutput(): Boolean {
+    if (role != MessageRole.ASSISTANT) return false
+
+    return parts.any { part ->
+        when (part) {
+            is UIMessagePart.Text -> part.text.isNotBlank()
+            is UIMessagePart.Image -> part.url.isNotBlank()
+            is UIMessagePart.Document -> part.url.isNotBlank()
+            is UIMessagePart.Video -> part.url.isNotBlank()
+            is UIMessagePart.Audio -> part.url.isNotBlank()
+            is UIMessagePart.ToolCall -> part.toolName.isNotBlank() || part.arguments.isNotBlank()
+            is UIMessagePart.ToolResult -> true
+            else -> false
+        }
+    }
+}
+
 internal fun shouldPersistStreamingCheckpoint(
     conversation: Conversation,
     nowMs: Long,
@@ -553,7 +603,12 @@ internal fun mergeLiveMessagesIfIncomingIsStale(
     if (liveConversation == null) return incomingConversation
     if (liveConversation.id != incomingConversation.id) return incomingConversation
     if (!incomingConversation.updateAt.isBefore(liveConversation.updateAt)) return incomingConversation
-    if (!incomingConversation.losesDurableAssistantProgressFrom(liveConversation)) return incomingConversation
+    if (
+        !incomingConversation.losesDurableAssistantProgressFrom(liveConversation) &&
+        !incomingConversation.losesLiveUserMessagesFrom(liveConversation)
+    ) {
+        return incomingConversation
+    }
 
     return liveConversation.copy(
         assistantId = incomingConversation.assistantId,
@@ -580,6 +635,17 @@ private fun Conversation.losesDurableAssistantProgressFrom(liveConversation: Con
         liveMessage.role == MessageRole.ASSISTANT &&
             liveMessage.hasDurableAssistantProgress() &&
             incomingMessagesById[liveMessage.id]?.hasAtLeastAssistantProgressOf(liveMessage) != true
+    }
+}
+
+private fun Conversation.losesLiveUserMessagesFrom(liveConversation: Conversation): Boolean {
+    val incomingUserIds = currentMessages
+        .asSequence()
+        .filter { it.role == MessageRole.USER }
+        .map { it.id }
+        .toHashSet()
+    return liveConversation.currentMessages.any { liveMessage ->
+        liveMessage.role == MessageRole.USER && liveMessage.id !in incomingUserIds
     }
 }
 
@@ -747,6 +813,8 @@ class ChatService(
     private val cancelledGenerationConversations = ConcurrentHashMap.newKeySet<Uuid>()
     private val streamingCheckpointJobs = ConcurrentHashMap<Uuid, Job>()
     private val swipeSaveJobs = ConcurrentHashMap<Uuid, Job>()
+    private val initJobs = ConcurrentHashMap<Uuid, Job>()
+    private val persistMutexes = ConcurrentHashMap<Uuid, kotlinx.coroutines.sync.Mutex>()
 
     fun consumePendingError(conversationId: Uuid): Throwable? {
         return pendingErrorsByConversation.remove(conversationId)
@@ -796,6 +864,9 @@ class ChatService(
     }
 
     // 添加引用
+    fun hasInMemoryConversation(conversationId: Uuid): Boolean =
+        getConversationState(conversationId) != null
+
     private fun getConversationState(conversationId: Uuid): MutableStateFlow<Conversation>? =
         synchronized(conversationsLock) {
             conversations[conversationId]
@@ -964,52 +1035,97 @@ class ChatService(
 
     // 初始化对话
     suspend fun initializeConversation(conversationId: Uuid) {
-        val inMemoryConversation = getConversationState(conversationId)?.value
-        if (shouldPreserveInMemoryConversation(
-                conversation = inMemoryConversation,
-                persistenceMode = getConversationPersistenceMode(conversationId),
-            )
-        ) {
-            val preservedConversation = inMemoryConversation ?: return
-            updateConversation(conversationId, preservedConversation)
-            return
+        val currentJob = currentCoroutineContext()[Job]
+        if (currentJob != null) {
+            initJobs[conversationId] = currentJob
         }
-
-        val conversation = withContext(Dispatchers.IO) {
-            conversationRepo.getConversationById(conversationId)
-        }
-        if (conversation != null) {
-            updateConversation(conversationId, conversation)
-        } else {
-            // 新建对话, 并添加预设消息
-            val currentSettings = settingsStore.settingsFlowRaw.first()
-            val assistant = currentSettings.getCurrentAssistant()
-            
-            var initialNodes = assistant.getInitialMessageNodes()
-            if (assistant.cycleIntrosOnNewChat) {
-                val introCount = initialNodes.firstOrNull()?.messages?.size ?: 0
-                if (introCount > 1) {
-                    val pastCount = withContext(Dispatchers.IO) {
-                        conversationRepo.getConversationCountOfAssistant(assistant.id)
+        try {
+            val inMemoryConversation = getConversationState(conversationId)?.value
+            val persistenceMode = getConversationPersistenceMode(conversationId)
+            if (shouldPreserveInMemoryConversation(
+                    conversation = inMemoryConversation,
+                    persistenceMode = persistenceMode,
+                )
+            ) {
+                val preservedConversation = inMemoryConversation ?: return
+                if (!isGenerating(conversationId) && persistenceMode == ChatPersistenceMode.NORMAL) {
+                    val persisted = withContext(Dispatchers.IO) {
+                        conversationRepo.getConversationById(conversationId)
                     }
-                    val index = pastCount % introCount
-                    initialNodes = initialNodes.map { node ->
-                        if (node.role == me.lucid.ai.core.MessageRole.ASSISTANT && node.messages.size > 1) {
-                            node.copy(selectIndex = index)
-                        } else {
-                            node
+                    val latestInMemory = getConversationState(conversationId)?.value ?: preservedConversation
+                    if (
+                        persisted != null &&
+                        !isGenerating(conversationId) &&
+                        (
+                            persisted.messageNodes.size > latestInMemory.messageNodes.size ||
+                                persisted.updateAt.isAfter(latestInMemory.updateAt)
+                            )
+                    ) {
+                        updateConversation(conversationId, persisted)
+                        return
+                    }
+                }
+                updateConversation(conversationId, preservedConversation)
+                return
+            }
+
+            val conversation = withContext(Dispatchers.IO) {
+                conversationRepo.getConversationById(conversationId)
+            }
+            val latestInMemory = getConversationState(conversationId)?.value
+            if (shouldPreserveInMemoryConversation(
+                    conversation = latestInMemory,
+                    persistenceMode = getConversationPersistenceMode(conversationId),
+                )
+            ) {
+                return
+            }
+            if (conversation != null) {
+                updateConversation(conversationId, conversation)
+            } else {
+                // 新建对话, 并添加预设消息
+                val currentSettings = settingsStore.settingsFlowRaw.first()
+                val assistant = currentSettings.getCurrentAssistant()
+
+                var initialNodes = assistant.getInitialMessageNodes()
+                if (assistant.cycleIntrosOnNewChat) {
+                    val introCount = initialNodes.firstOrNull()?.messages?.size ?: 0
+                    if (introCount > 1) {
+                        val pastCount = withContext(Dispatchers.IO) {
+                            conversationRepo.getConversationCountOfAssistant(assistant.id)
+                        }
+                        val index = pastCount % introCount
+                        initialNodes = initialNodes.map { node ->
+                            if (node.role == me.lucid.ai.core.MessageRole.ASSISTANT && node.messages.size > 1) {
+                                node.copy(selectIndex = index)
+                            } else {
+                                node
+                            }
                         }
                     }
                 }
-            }
 
-            val newConversation = Conversation.ofId(
-                id = conversationId,
-                assistantId = assistant.id,
-                messages = initialNodes
-            )
-            setConversationPersistenceMode(conversationId, ChatPersistenceMode.NORMAL)
-            updateConversation(conversationId, newConversation)
+                val postSettingsInMemory = getConversationState(conversationId)?.value
+                if (shouldPreserveInMemoryConversation(
+                        conversation = postSettingsInMemory,
+                        persistenceMode = getConversationPersistenceMode(conversationId),
+                    )
+                ) {
+                    return
+                }
+
+                val newConversation = Conversation.ofId(
+                    id = conversationId,
+                    assistantId = assistant.id,
+                    messages = initialNodes
+                )
+                setConversationPersistenceMode(conversationId, ChatPersistenceMode.NORMAL)
+                updateConversation(conversationId, newConversation)
+            }
+        } finally {
+            if (currentJob != null) {
+                initJobs.remove(conversationId, currentJob)
+            }
         }
     }
 
@@ -1037,7 +1153,7 @@ class ChatService(
             id = Uuid.random(),
             assistantId = assistant.id,
             messages = initialNodes,
-        ).copy(title = assistant.effectiveChatName)
+        ).copy(title = formatCharacterChatTitle(assistant.effectiveDisplayName))
         setConversationPersistenceMode(conversation.id, ChatPersistenceMode.NORMAL)
         updateConversation(conversation.id, conversation)
         return conversation
@@ -1119,55 +1235,62 @@ class ChatService(
         if (normalizedConversation.title.isBlank() && normalizedConversation.messageNodes.isEmpty()) return false
 
         val retryDelaysMs = longArrayOf(40L, 120L, 240L)
-        repeat(retryDelaysMs.size + 1) { attempt ->
-            try {
-                if (conversationDeletionLedger.isTombstoned(normalizedConversation.id)) {
-                    return false
-                }
-                withContext(Dispatchers.IO) {
-                    if (conversationDeletionLedger.isTombstoned(normalizedConversation.id)) {
-                        return@withContext
+        val mutex = persistMutexes.computeIfAbsent(normalizedConversation.id) { kotlinx.coroutines.sync.Mutex() }
+        return mutex.withLock {
+            val latestToPersist = mergeLiveMessagesIfIncomingIsStale(
+                liveConversation = getConversationState(normalizedConversation.id)?.value,
+                incomingConversation = normalizedConversation,
+            ).stripEphemeralToolImagePayloads()
+            repeat(retryDelaysMs.size + 1) { attempt ->
+                try {
+                    if (conversationDeletionLedger.isTombstoned(latestToPersist.id)) {
+                        return@withLock false
                     }
-                    if (!conversationRepo.conversationExists(normalizedConversation.id)) {
-                        if (conversationDeletionLedger.isTombstoned(normalizedConversation.id)) {
+                    withContext(Dispatchers.IO) {
+                        if (conversationDeletionLedger.isTombstoned(latestToPersist.id)) {
                             return@withContext
                         }
-                        try {
-                            conversationRepo.insertConversation(normalizedConversation)
-                        } catch (e: SQLiteConstraintException) {
+                        if (!conversationRepo.conversationExists(latestToPersist.id)) {
+                            if (conversationDeletionLedger.isTombstoned(latestToPersist.id)) {
+                                return@withContext
+                            }
+                            try {
+                                conversationRepo.insertConversation(latestToPersist)
+                            } catch (e: SQLiteConstraintException) {
+                                conversationRepo.updateConversation(
+                                    conversation = latestToPersist,
+                                    preserveConsolidation = preserveConsolidation,
+                                    syncAttachments = syncAttachments,
+                                )
+                            }
+                        } else {
                             conversationRepo.updateConversation(
-                                conversation = normalizedConversation,
+                                conversation = latestToPersist,
                                 preserveConsolidation = preserveConsolidation,
                                 syncAttachments = syncAttachments,
                             )
                         }
-                    } else {
-                        conversationRepo.updateConversation(
-                            conversation = normalizedConversation,
-                            preserveConsolidation = preserveConsolidation,
-                            syncAttachments = syncAttachments,
-                        )
                     }
-                }
-                if (conversationDeletionLedger.isTombstoned(normalizedConversation.id)) {
-                    withContext(Dispatchers.IO) {
-                        conversationRepo.getConversationById(normalizedConversation.id)?.let { existing ->
-                            conversationRepo.deleteConversation(existing, deleteFiles = false)
+                    if (conversationDeletionLedger.isTombstoned(latestToPersist.id)) {
+                        withContext(Dispatchers.IO) {
+                            conversationRepo.getConversationById(latestToPersist.id)?.let { existing ->
+                                conversationRepo.deleteConversation(existing, deleteFiles = false)
+                            }
                         }
+                        return@withLock false
                     }
-                    return false
+                    return@withLock true
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (attempt == retryDelaysMs.size) {
+                        e.printStackTrace()
+                        return@withLock false
+                    }
+                    delay(retryDelaysMs[attempt])
                 }
-                return true
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                if (attempt == retryDelaysMs.size) {
-                    e.printStackTrace()
-                    return false
-                }
-                delay(retryDelaysMs[attempt])
             }
+            false
         }
-        return false
     }
 
     suspend fun getConversationSnapshot(conversationId: Uuid): Conversation? {
@@ -1211,17 +1334,44 @@ class ChatService(
 
         val currentConversation = ensureConversationLoaded(conversationId) ?: return
         val assistant = settingsStore.settingsFlow.value.getAssistantById(currentConversation.assistantId)
-        val processedParts = if (assistant != null) {
+        val targetIndex = currentConversation.messageNodes.indexOfFirst { node ->
+            node.messages.any { it.id == messageId }
+        }
+        if (targetIndex == -1) return
+        val targetOriginalMessage = currentConversation.messageNodes[targetIndex].messages.find { it.id == messageId } ?: return
+        val affectScope = if (targetOriginalMessage.role == MessageRole.USER) {
+            AssistantAffectScope.USER
+        } else {
+            AssistantAffectScope.ASSISTANT
+        }
+        val currentSettings = settingsStore.settingsFlow.value
+        val activeRegexRules = currentSettings.displaySetting.getActiveRegexRules(currentConversation.activeChatPresetId)
+        val activeUserName = currentSettings.displaySetting.getActivePersona().name
+        val placementCode = if (targetOriginalMessage.role == MessageRole.USER) {
+            me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT
+        } else {
+            me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_AI_OUTPUT
+        }
+        val processedParts = if (assistant != null || activeRegexRules.isNotEmpty()) {
             parts.map { part ->
                 when (part) {
                     is UIMessagePart.Text -> {
-                        part.copy(
-                            text = part.text.replaceRegexes(
-                                assistant = assistant,
-                                scope = AssistantAffectScope.USER,
-                                visual = false
-                            )
+                        val afterAssistant = part.text.replaceRegexes(
+                            assistant = assistant,
+                            scope = affectScope,
+                            visual = false,
+                            userNickname = activeUserName,
                         )
+                        val afterGlobal = me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                            text = afterAssistant,
+                            rules = activeRegexRules,
+                            targetPlacement = placementCode,
+                            stage = me.lucid.domchat.utils.RegexApplyStage.PERSIST,
+                            charName = assistant?.effectiveChatName.orEmpty(),
+                            userName = activeUserName,
+                            isEdit = true,
+                        )
+                        part.copy(text = afterGlobal)
                     }
 
                     else -> part
@@ -1231,11 +1381,6 @@ class ChatService(
             parts
         }
 
-        val targetIndex = currentConversation.messageNodes.indexOfFirst { node ->
-            node.messages.any { it.id == messageId }
-        }
-        if (targetIndex == -1) return
-        val targetOriginalMessage = currentConversation.messageNodes[targetIndex].messages.find { it.id == messageId } ?: return
         val newTag = kotlin.uuid.Uuid.random().toString()
         val isAssistantTurnEdit = targetOriginalMessage.role != MessageRole.USER
         val turnStart = if (isAssistantTurnEdit) {
@@ -1258,15 +1403,27 @@ class ChatService(
             messageNodes = currentConversation.messageNodes.mapIndexed { index, node ->
                 when {
                     index == targetIndex -> {
-                        node.copy(
-                            messages = node.messages + UIMessage(
-                                role = targetOriginalMessage.role,
-                                parts = processedParts,
-                                modelId = targetOriginalMessage.modelId,
-                                versionTag = newTag,
-                            ),
-                            selectIndex = node.messages.size,
-                        )
+                        if (node.messages.size <= 1) {
+                            node.copy(
+                                messages = listOf(
+                                    targetOriginalMessage.copy(
+                                        parts = processedParts,
+                                        versionTag = targetOriginalMessage.versionTag ?: newTag,
+                                    )
+                                ),
+                                selectIndex = 0,
+                            )
+                        } else {
+                            node.copy(
+                                messages = node.messages + UIMessage(
+                                    role = targetOriginalMessage.role,
+                                    parts = processedParts,
+                                    modelId = targetOriginalMessage.modelId,
+                                    versionTag = newTag,
+                                ),
+                                selectIndex = node.messages.size,
+                            )
+                        }
                     }
                     isAssistantTurnEdit && index in turnStart until turnEnd && node.role != MessageRole.USER -> {
                         val activeSibling = node.currentMessage
@@ -1536,13 +1693,44 @@ class ChatService(
             activeGenerationTokens[conversationId] = genToken
             cancelledGenerationConversations.remove(conversationId)
             try {
+                initJobs[conversationId]?.join()
+                if (!hasInMemoryConversation(conversationId)) {
+                    initializeConversation(conversationId)
+                }
                 var effectiveContent = content
                 val currentConversation = getConversationFlow(conversationId).value
                 val settings = settingsStore.settingsFlow.first()
                 val conversationContext = settings.resolveConversationContext(currentConversation)
+                val resolvedTitle = currentConversation.title.ifBlank {
+                    formatCharacterChatTitle(
+                        conversationContext.assistant?.effectiveDisplayName
+                            ?: settings.getCurrentAssistant().effectiveDisplayName
+                    )
+                }
+                val newUserNode = UIMessage(
+                    role = MessageRole.USER,
+                    parts = effectiveContent,
+                ).toMessageNode()
+                // Show the user's message immediately before any workspace file IO or DB persistence
+                val newConversation = currentConversation.copy(
+                    title = resolvedTitle,
+                    messageNodes = currentConversation.messageNodes + newUserNode,
+                    updateAt = Instant.now(),
+                )
+                updateConversation(conversationId, newConversation)
                 val workspaceId = conversationContext.assistant?.workspaceId?.toString()
 
-                if (workspaceId != null) {
+                val hasLocalFileUploads = effectiveContent.any { part ->
+                    val url = when (part) {
+                        is UIMessagePart.Image -> part.url
+                        is UIMessagePart.Video -> part.url
+                        is UIMessagePart.Audio -> part.url
+                        is UIMessagePart.Document -> part.url
+                        else -> null
+                    }
+                    url != null && url.startsWith("file://")
+                }
+                if (workspaceId != null && hasLocalFileUploads) {
                     withContext(Dispatchers.IO) {
                         effectiveContent.forEach { part ->
                             val url = when(part) {
@@ -1567,8 +1755,8 @@ class ChatService(
                                                 area = me.lucid.workspace.WorkspaceStorageArea.FILES,
                                                 destinationPath = getWorkspaceCwd(
                                                     assistantName = conversationContext.assistant.name,
-                                                    chatTitle = currentConversation.title,
-                                                    chatId = currentConversation.id.toString()
+                                                    chatTitle = newConversation.title,
+                                                    chatId = newConversation.id.toString()
                                                 ).removePrefix("/workspace/").removePrefix("/workspace") + "/uploads",
                                                 fileName = fileName ?: file.name,
                                                 inputStream = stream
@@ -1584,13 +1772,7 @@ class ChatService(
                     }
                 }
 
-                // 添加消息到列表
-                val newConversation = currentConversation.copy(
-                    messageNodes = currentConversation.messageNodes + UIMessage(
-                        role = MessageRole.USER,
-                        parts = effectiveContent,
-                    ).toMessageNode(),
-                )
+                // Persist user message to database
                 if (effectiveMode == ChatPersistenceMode.PERSIST_ON_REPLY) {
                     updateConversation(conversationId, newConversation)
                     persistConversationToRepository(newConversation)
@@ -1692,7 +1874,13 @@ class ChatService(
                             parts = emptyList(),
                             versionTag = versionTag,
                         )
+                        val previousSelectedMsgId = oldFirstAssistant.messages
+                            .getOrNull(oldFirstAssistant.selectIndex)
+                            ?.id
                         val cleanedExisting = oldFirstAssistant.messages.filter { it.parts.isNotEmpty() }
+                        val resolvedPreviousSelectIndex = previousSelectedMsgId?.let { id ->
+                            cleanedExisting.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+                        } ?: oldFirstAssistant.selectIndex.coerceIn(0, cleanedExisting.lastIndex.coerceAtLeast(0))
                         val newMessages = cleanedExisting + blankMessage
                         val seededNodes = conversation.messageNodes.toMutableList().apply {
                             this[firstAssistantIndex] = oldFirstAssistant.copy(
@@ -1722,7 +1910,7 @@ class ChatService(
                                 inputMessages = inputMessages,
                                 turnStartNodeIndex = firstAssistantIndex,
                                 versionTag = versionTag,
-                                previousSelectIndex = oldFirstAssistant.selectIndex,
+                                previousSelectIndex = resolvedPreviousSelectIndex,
                             ),
                             generationToken = genToken,
                         )
@@ -1785,7 +1973,9 @@ class ChatService(
         regeneration: AssistantRegenerationContext,
         currentConversation: Conversation,
     ): Boolean {
-        val turnStart = regeneration.turnStartNodeIndex
+        val turnStart = currentConversation.messageNodes.indexOfFirst { node ->
+            node.messages.any { it.versionTag == regeneration.versionTag }
+        }.takeIf { it >= 0 } ?: regeneration.turnStartNodeIndex
         if (turnStart !in currentConversation.messageNodes.indices) return false
 
         val turnEndIndex = currentConversation.messageNodes
@@ -1803,15 +1993,15 @@ class ChatService(
         }
         if (!hasTaggedMessages) return false
 
-        // Check if ANY message in this regeneration turn has durable assistant progress
-        val hasDurableProgress = (turnStart until turnEndIndex).any { nodeIdx ->
+        // Keep the branch only if it produced actual visible output (not just blank or reasoning/thinking)
+        val hasVisibleOutput = (turnStart until turnEndIndex).any { nodeIdx ->
             currentConversation.messageNodes[nodeIdx].messages.any { msg ->
-                msg.versionTag == regeneration.versionTag && msg.hasDurableAssistantProgress()
+                msg.versionTag == regeneration.versionTag && msg.hasVisibleAssistantOutput()
             }
         }
-        if (hasDurableProgress) return false
+        if (hasVisibleOutput) return false
 
-        // No durable progress: revert the empty regeneration branch!
+        // No visible output: instantly remove the blank/reasoning-only branch and switch back
         val updatedNodes = currentConversation.messageNodes.mapIndexedNotNull { index, node ->
             if (index in turnStart until turnEndIndex) {
                 val filteredMessages = node.messages.filter { it.versionTag != regeneration.versionTag }
@@ -1836,6 +2026,53 @@ class ChatService(
         val reverted = normalizeConversation(
             currentConversation.copy(
                 messageNodes = updatedNodes,
+                updateAt = Instant.now(),
+            )
+        )
+        updateConversation(conversationId, reverted)
+        if (getConversationPersistenceMode(conversationId) == ChatPersistenceMode.NORMAL) {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                persistConversationToRepository(
+                    conversation = reverted,
+                    preserveConsolidation = true,
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * When a non-regeneration generation (initial send or retry with no prior assistant turn)
+     * is stopped before any visible response output arrives (blank or reasoning-only),
+     * remove those trailing assistant nodes so the user's message stays last and ready for Retry.
+     */
+    private suspend fun revertCancelledEmptyAssistantTurn(
+        conversationId: Uuid,
+        anchorMessageId: Uuid?,
+        currentConversation: Conversation,
+    ): Boolean {
+        val anchorIndex = if (anchorMessageId != null) {
+            currentConversation.messageNodes.indexOfLast { node ->
+                node.messages.any { it.id == anchorMessageId }
+            }
+        } else {
+            currentConversation.messageNodes.indexOfLast { it.role == MessageRole.USER }
+        }
+        if (anchorIndex < 0) return false
+        val turnStart = anchorIndex + 1
+        if (turnStart >= currentConversation.messageNodes.size) return false
+
+        val trailingNodes = currentConversation.messageNodes.subList(turnStart, currentConversation.messageNodes.size)
+        if (trailingNodes.any { it.role == MessageRole.USER }) return false
+
+        val hasVisibleOutput = trailingNodes.any { node ->
+            node.messages.any { it.hasVisibleAssistantOutput() }
+        }
+        if (hasVisibleOutput) return false
+
+        val reverted = normalizeConversation(
+            currentConversation.copy(
+                messageNodes = currentConversation.messageNodes.subList(0, turnStart),
                 updateAt = Instant.now(),
             )
         )
@@ -1908,6 +2145,7 @@ class ChatService(
         var lastStreamingUiUpdateMs = 0L
         var lastStreamingChunkMessages: List<UIMessage>? = null
         var targetDeletedDuringStreaming = false
+        var lastAnchorMessageId: Uuid? = null
         var contextOverflowAttempts = 0
         var contextBudgetScale = 1.0
 
@@ -1915,7 +2153,12 @@ class ChatService(
             var conversation = normalizeConversation(getConversationFlow(conversationId).value)
             val conversationContext = settings.resolveConversationContext(conversation)
             val assistant = conversationContext.assistant
-            val model = conversationContext.chatModel ?: return
+            val rawModel = conversationContext.chatModel ?: return
+            val model = me.lucid.domchat.data.ai.ContextBudgetCalculator.applyConfiguredLimit(
+                model = rawModel,
+                conversation = conversation,
+                settings = settings,
+            )
 
             // reset suggestions
             updateConversation(conversationId, conversation.copy(chatSuggestions = emptyList()))
@@ -1954,6 +2197,7 @@ class ChatService(
                     nonEmpty.ifEmpty { msgs }
                 }
                 val anchorMessageId = requestMessages.lastOrNull()?.id
+                lastAnchorMessageId = anchorMessageId
                 try {
                     val memoryContextEnabled = assistant.enableMemory &&
                         getConversationPersistenceMode(conversationId) == ChatPersistenceMode.NORMAL
@@ -2026,6 +2270,7 @@ class ChatService(
                 enabledModeIds = conversation.enabledModeIds,
                 enabledLorebookIds = conversation.enabledLorebookIds,
                 enabledPromptPresetIds = conversation.enabledPromptPresetIds,
+                activeChatPresetId = conversation.activeChatPresetId,
                 activeConversationId = conversation.id,
                 contextSummary = conversation.contextSummary,
                 contextSummaryUpToIndex = conversation.contextSummaryUpToIndex,
@@ -2057,8 +2302,15 @@ class ChatService(
                     )
                 } ?: liveBeforeCompletion
 
-                if (cause != null && assistantRegeneration != null) {
-                    if (revertCancelledEmptyRegeneration(conversationId, assistantRegeneration, mergedLive)) {
+                if (cause != null) {
+                    val reverted = if (assistantRegeneration != null) {
+                        revertCancelledEmptyRegeneration(conversationId, assistantRegeneration, mergedLive)
+                    } else if (cause is CancellationException) {
+                        revertCancelledEmptyAssistantTurn(conversationId, anchorMessageId, mergedLive)
+                    } else {
+                        false
+                    }
+                    if (reverted) {
                         return@onCompletion
                     }
                 }
@@ -2140,16 +2392,15 @@ class ChatService(
                     sendGenerationDoneNotification(conversationId)
                 }
             }.collect { chunk ->
-                // Set first token time on first chunk arrival (excludes TTFT from tok/s)
-                val isFirstTokenArrival = firstTokenTime == null
-                if (isFirstTokenArrival) {
-                    firstTokenTime = System.currentTimeMillis()
-                }
-                
                 when (chunk) {
                     is GenerationChunk.Messages -> {
                         lastStreamingChunkMessages = chunk.messages
                         val nowMs = System.currentTimeMillis()
+                        val hasDurableContent = chunk.messages.lastOrNull()?.hasDurableAssistantProgress() == true
+                        val isFirstTokenArrival = firstTokenTime == null && hasDurableContent
+                        if (isFirstTokenArrival) {
+                            firstTokenTime = nowMs
+                        }
                         val hasNewToolCall = chunk.messages.lastOrNull()?.getToolCalls()?.isNotEmpty() == true
                         val hasPendingInChunk = chunk.messages.any { msg ->
                             msg.getToolCalls().any { it.approvalState is ToolApprovalState.Pending }
@@ -2228,9 +2479,13 @@ class ChatService(
             }
         }.onFailure {
             if (it is CancellationException) {
-                if (assistantRegeneration != null && !targetDeletedDuringStreaming) {
+                if (!targetDeletedDuringStreaming) {
                     val snapshot = getConversationFlow(conversationId).value
-                    revertCancelledEmptyRegeneration(conversationId, assistantRegeneration, snapshot)
+                    if (assistantRegeneration != null) {
+                        revertCancelledEmptyRegeneration(conversationId, assistantRegeneration, snapshot)
+                    } else {
+                        revertCancelledEmptyAssistantTurn(conversationId, lastAnchorMessageId, snapshot)
+                    }
                 }
                 return@onFailure
             }
@@ -2721,7 +2976,7 @@ class ChatService(
         )
     }
 
-    // 生成标题
+    // 设置角色显示名为对话标题（不再调用模型生成）
     suspend fun generateTitle(
         conversationId: Uuid,
         conversation: Conversation,
@@ -2736,53 +2991,22 @@ class ChatService(
             LogUtil.d(TAG, "generateTitle: skipped (title='${conversation.title.take(20)}', force=$force)")
             return
         }
-        LogUtil.d(TAG, "generateTitle: starting for conversation ${conversation.id}, messages=${conversation.messageNodes.size}")
 
         runCatchingCancellable {
             val settings = settingsStore.settingsFlow.first()
-            val conversationContext = settings.resolveConversationContext(conversation)
-            val model =
-                settings.findModelById(settings.titleModelId) ?: conversationContext.chatModel
-            if (model == null) {
-                Log.w(TAG, "generateTitle: No model found for titleModelId=${settings.titleModelId} and no current chat model")
-                return
-            }
-            val provider = model.findProvider(settings.providers)
-            if (provider == null) {
-                Log.w(TAG, "generateTitle: No provider found for model ${model.displayName}")
-                return
-            }
+            val assistant = settings.getAssistantById(conversation.assistantId)
+                ?: settings.getCurrentAssistant()
+            val characterTitle = formatCharacterChatTitle(assistant.effectiveDisplayName)
+            if (characterTitle.isBlank()) return
 
-            val providerHandler = providerManager.getProviderByType(provider)
-            
-            // Check if we have content to generate a title from
-            val contentForTitle = conversation.currentMessages.truncate(conversation.truncateIndex)
-                .joinToString("\n\n") { it.summaryAsText() }
-            
-            if (contentForTitle.isBlank()) {
-                Log.w(TAG, "generateTitle: No content available for title generation (messages=${conversation.messageNodes.size}, truncateIndex=${conversation.truncateIndex})")
-                return
-            }
-            
-            val result = providerHandler.generateText(
-                providerSetting = provider,
-                messages = listOf(
-                    UIMessage.user(
-                        prompt = settings.titlePrompt.applyPlaceholders(
-                            "locale" to context.appLocale().displayName,
-                            "content" to contentForTitle)
-                    ),
-                ),
-                params = settings.buildTitleGenerationParams(model),
-            )
-
-            // 生成完，conversation可能不是最新了，因此需要重新获取
-            getConversationSnapshot(conversationId)?.let {
-                saveConversation(
-                    conversationId = conversationId,
-                    conversation = it.copy(title = result.choices[0].message?.toContentText()?.trim() ?: ""),
-                    preserveConsolidation = true,
-                )
+            getConversationSnapshot(conversationId)?.let { latest ->
+                if (force || latest.title.isBlank()) {
+                    saveConversation(
+                        conversationId = conversationId,
+                        conversation = latest.copy(title = characterTitle),
+                        preserveConsolidation = true,
+                    )
+                }
             }
         }.onFailure {
             Log.e(TAG, "generateTitle failed: ${it.message}", it)
@@ -3510,6 +3734,11 @@ class ChatService(
         getGenerationJob(conversationId)?.cancel()
         removeGenerationJob(conversationId)
         removeConversationState(conversationId)
+        persistMutexes[conversationId]?.let { mutex ->
+            if (!mutex.isLocked) {
+                persistMutexes.remove(conversationId, mutex)
+            }
+        }
         removeContextUsage(conversationId)
         setContextManagementActivity(conversationId, null)
         setConversationPersistenceMode(conversationId, ChatPersistenceMode.NORMAL)

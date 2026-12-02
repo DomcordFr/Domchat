@@ -47,6 +47,8 @@ import me.lucid.domchat.data.ai.models.ModelMetadataResolver
 import me.lucid.domchat.data.datastore.ConversationContext
 import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.datastore.SettingsStore
+import me.lucid.domchat.data.datastore.getActivePersona
+import me.lucid.domchat.data.datastore.getActiveRegexRules
 import me.lucid.domchat.data.datastore.resolveConversationContext
 import me.lucid.domchat.data.model.Assistant
 import me.lucid.domchat.data.model.AssistantAffectScope
@@ -183,6 +185,18 @@ class ChatVM(
     fun setConversationId(newId: Uuid) {
         if (activeConversationId.value == newId) {
             ensureActiveReference()
+            if (!chatService.hasInMemoryConversation(newId) && initConversationJob?.isActive != true) {
+                _conversationInitialized.value = false
+                initConversationJob = viewModelScope.launch {
+                    try {
+                        chatService.initializeConversation(newId)
+                    } finally {
+                        if (activeConversationId.value == newId) {
+                            _conversationInitialized.value = true
+                        }
+                    }
+                }
+            }
             return
         }
         releaseReference()
@@ -599,17 +613,29 @@ class ChatVM(
         if (content.isEmptyInputMessage()) return
 
         val assistant = conversationAssistant.value
-        val processedContent = if (assistant != null) {
+        val currentDisplay = settingsStore.settingsFlow.value.displaySetting
+        val activeRegexRules = currentDisplay.getActiveRegexRules(conversation.value.activeChatPresetId)
+        val activeUserName = currentDisplay.getActivePersona().name
+        val processedContent = if (assistant != null || activeRegexRules.isNotEmpty()) {
             content.map { part ->
                 when (part) {
                     is UIMessagePart.Text -> {
-                        part.copy(
-                            text = part.text.replaceRegexes(
-                                assistant = assistant,
-                                scope = AssistantAffectScope.USER,
-                                visual = false
-                            )
+                        val afterAssistant = part.text.replaceRegexes(
+                            assistant = assistant,
+                            scope = AssistantAffectScope.USER,
+                            visual = false,
+                            userNickname = activeUserName,
                         )
+                        val afterGlobal = me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                            text = afterAssistant,
+                            rules = activeRegexRules,
+                            targetPlacement = me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT,
+                            stage = me.lucid.domchat.utils.RegexApplyStage.PERSIST,
+                            charName = assistant?.effectiveChatName.orEmpty(),
+                            userName = activeUserName,
+                            isEdit = false,
+                        )
+                        part.copy(text = afterGlobal)
                     }
 
                     else -> part
@@ -638,17 +664,29 @@ class ChatVM(
         if (parts.isEmptyInputMessage()) return
 
         val assistant = conversationAssistant.value
-        val processedParts = if (assistant != null) {
+        val currentDisplay = settingsStore.settingsFlow.value.displaySetting
+        val activeRegexRules = currentDisplay.getActiveRegexRules(conversation.value.activeChatPresetId)
+        val activeUserName = currentDisplay.getActivePersona().name
+        val processedParts = if (assistant != null || activeRegexRules.isNotEmpty()) {
             parts.map { part ->
                 when (part) {
                     is UIMessagePart.Text -> {
-                        part.copy(
-                            text = part.text.replaceRegexes(
-                                assistant = assistant,
-                                scope = AssistantAffectScope.USER,
-                                visual = false
-                            )
+                        val afterAssistant = part.text.replaceRegexes(
+                            assistant = assistant,
+                            scope = AssistantAffectScope.USER,
+                            visual = false,
+                            userNickname = activeUserName,
                         )
+                        val afterGlobal = me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                            text = afterAssistant,
+                            rules = activeRegexRules,
+                            targetPlacement = me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT,
+                            stage = me.lucid.domchat.utils.RegexApplyStage.PERSIST,
+                            charName = assistant?.effectiveChatName.orEmpty(),
+                            userName = activeUserName,
+                            isEdit = true,
+                        )
+                        part.copy(text = afterGlobal)
                     }
 
                     else -> part
@@ -658,7 +696,7 @@ class ChatVM(
             parts
         }
 
-        viewModelScope.launch {
+        appScope.launch {
             chatService.editMessage(_conversationId, messageId, processedParts)
         }
     }

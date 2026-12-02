@@ -89,6 +89,7 @@ import me.lucid.domchat.data.model.TextSelectionConfig
 import me.lucid.domchat.ui.components.ai.ModelSelector
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.textselection.QuickAskInnerShape
 import me.lucid.domchat.ui.components.textselection.QuickAskOuterShape
 import me.lucid.domchat.ui.components.textselection.quickAskGroupedButtonShape
@@ -160,9 +161,13 @@ fun SettingAndroidIntegrationPage(
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { innerPadding ->
+        val androidIntegrationListState = androidx.compose.foundation.lazy.rememberLazyListState()
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = androidIntegrationListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .settingsEdgeBlur(listState = androidIntegrationListState, topInsetDp = innerPadding.calculateTopPadding()),
                 contentPadding = innerPadding + PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {

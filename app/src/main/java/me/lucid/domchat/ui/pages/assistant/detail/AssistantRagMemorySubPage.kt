@@ -89,18 +89,6 @@ fun AssistantRagMemorySubPage(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.assistant_memory_similarity_threshold),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.assistant_memory_similarity_threshold_desc,
-                            assistant.ragSimilarityThreshold
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     var threshold by remember(assistant.ragSimilarityThreshold) {
                         mutableFloatStateOf(assistant.ragSimilarityThreshold)
                     }
@@ -113,7 +101,17 @@ fun AssistantRagMemorySubPage(
                             )
                         },
                         valueRange = 0f..1f,
-                        steps = 19 // 0.05 increments
+                        steps = 19, // 0.05 increments
+                        label = stringResource(R.string.assistant_memory_similarity_threshold),
+                        valueText = String.format(java.util.Locale.US, "%.2f", threshold),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.assistant_memory_similarity_threshold_desc,
+                            assistant.ragSimilarityThreshold
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -135,20 +133,13 @@ fun AssistantRagMemorySubPage(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.assistant_memory_rag_limit),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.assistant_memory_rag_limit_desc,
-                            if (assistant.ragLimit > 50) stringResource(R.string.assistant_memory_rag_limit_unlimited) else assistant.ragLimit.toString()
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     var limit by remember(assistant.ragLimit) {
                         mutableFloatStateOf(assistant.ragLimit.toFloat())
+                    }
+                    val limitDisplay = if (limit.toInt() > 50) {
+                        stringResource(R.string.assistant_memory_rag_limit_unlimited)
+                    } else {
+                        limit.toInt().toString()
                     }
                     DomChatSlider(
                         value = limit,
@@ -159,7 +150,17 @@ fun AssistantRagMemorySubPage(
                             )
                         },
                         valueRange = 5f..55f,
-                        steps = 9
+                        steps = 9,
+                        label = stringResource(R.string.assistant_memory_rag_limit),
+                        valueText = limitDisplay,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.assistant_memory_rag_limit_desc,
+                            if (assistant.ragLimit > 50) stringResource(R.string.assistant_memory_rag_limit_unlimited) else assistant.ragLimit.toString()
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

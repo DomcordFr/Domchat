@@ -70,7 +70,9 @@ import me.lucid.domchat.data.datastore.SecretKeyManager
 import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.datastore.findModelById
 import me.lucid.domchat.data.datastore.findProvider
+import me.lucid.domchat.data.datastore.getActiveChatPreset
 import me.lucid.domchat.data.datastore.getActivePersona
+import me.lucid.domchat.data.datastore.getActiveRegexRules
 import me.lucid.domchat.data.model.Assistant
 import me.lucid.domchat.data.model.AssistantMemory
 import me.lucid.domchat.data.model.InjectionPosition
@@ -689,6 +691,7 @@ class GenerationHandler(
         enabledModeIds: Set<Uuid> = emptySet(),
         enabledLorebookIds: Set<Uuid>? = null,
         enabledPromptPresetIds: Set<String>? = null,
+        activeChatPresetId: String? = null,
         activeConversationId: Uuid? = null,
         contextSummary: String? = null,
         contextSummaryUpToIndex: Int = -1,
@@ -807,6 +810,7 @@ class GenerationHandler(
                 turnScopedEnabledModeIds = currentTurnScopedSkillIds,
                 conversationEnabledLorebookIds = enabledLorebookIds,
                 conversationEnabledPromptPresetIds = enabledPromptPresetIds,
+                conversationActiveChatPresetId = activeChatPresetId,
                 activeConversationId = activeConversationId,
                 contextSummary = contextSummary,
                 contextSummaryUpToIndex = contextSummaryUpToIndex,
@@ -940,6 +944,7 @@ class GenerationHandler(
         turnScopedEnabledModeIds: Set<Uuid> = emptySet(),
         conversationEnabledLorebookIds: Set<Uuid>? = null,
         conversationEnabledPromptPresetIds: Set<String>? = null,
+        conversationActiveChatPresetId: String? = null,
         activeConversationId: Uuid? = null,
         contextSummary: String? = null,
         contextSummaryUpToIndex: Int = -1,
@@ -998,38 +1003,105 @@ class GenerationHandler(
             return if (denominator == 0f) 0f else dotProduct / denominator
         }
         
-        // Helper to check if and why lorebook entry activated, respecting entry.scanDepth
+        // Helper to match a single keyword against searchText, skipping blanks and respecting whole-word / regex / case
+        fun matchesLorebookKeyword(searchText: String, rawKeyword: String, entry: LorebookEntry): Boolean {
+            val keyword = rawKeyword.trim()
+            if (keyword.isEmpty()) return false
+            return if (entry.useRegex) {
+                try {
+                    getCachedLorebookRegex(keyword, entry.caseSensitive).containsMatchIn(searchText)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Invalid regex in lorebook entry: $keyword", e)
+                    false
+                }
+            } else if (entry.matchWholeWords) {
+                try {
+                    val wholeWordPattern = "\\b${Regex.escape(keyword)}\\b"
+                    getCachedLorebookRegex(wholeWordPattern, entry.caseSensitive).containsMatchIn(searchText)
+                } catch (e: Exception) {
+                    if (entry.caseSensitive) searchText.contains(keyword) else searchText.contains(keyword, ignoreCase = true)
+                }
+            } else {
+                if (entry.caseSensitive) {
+                    searchText.contains(keyword)
+                } else {
+                    searchText.contains(keyword, ignoreCase = true)
+                }
+            }
+        }
+
+        // Helper to check if and why lorebook entry activated, respecting entry.scanDepth,
+        // whole-word matching, secondary selective logic, delay, sticky, cooldown, and probability.
         val allMessageTexts = messages.map { it.toText() }
         val scanTextByDepth = hashMapOf<Int, String>()
-        fun getLorebookEntryActivationReason(entry: LorebookEntry, queryEmbedding: List<Float>? = null): String? {
+        val assistantTurns = messages.filter { it.role == me.lucid.ai.core.MessageRole.ASSISTANT }
+
+        fun turnsSinceEntryLastTriggered(entryIdStr: String): Int? {
+            for (offset in 0 until assistantTurns.size) {
+                val turn = assistantTurns[assistantTurns.size - 1 - offset]
+                if (turn.usedLorebookEntries.orEmpty().any { it.entryId == entryIdStr }) {
+                    return offset + 1
+                }
+            }
+            return null
+        }
+
+        fun getLorebookEntryActivationReason(
+            entry: LorebookEntry,
+            queryEmbedding: List<Float>? = null,
+            overrideScanText: String? = null,
+            isRecursionPass: Boolean = false,
+        ): String? {
             if (!entry.enabled) return null
-            return when (entry.activationType) {
-                LorebookActivationType.ALWAYS -> "Always Active"
+            if (!isRecursionPass && entry.delayUntilRecursion) return null
+            if (isRecursionPass && entry.excludeRecursion) return null
+            if (entry.delay > 0 && allMessageTexts.size < entry.delay) return null
+
+            val entryIdStr = entry.id.toString()
+            val turnsSinceLast = if (!isRecursionPass && (entry.sticky > 0 || entry.cooldown > 0)) {
+                turnsSinceEntryLastTriggered(entryIdStr)
+            } else null
+
+            // Sticky: stays active for N assistant turns after last activation
+            if (turnsSinceLast != null && entry.sticky > 0 && turnsSinceLast <= entry.sticky) {
+                return "Sticky ($turnsSinceLast/${entry.sticky})"
+            }
+            // Cooldown: blocked for N turns after activation (or after sticky finishes)
+            if (turnsSinceLast != null && entry.cooldown > 0 && turnsSinceLast <= (entry.sticky + entry.cooldown)) {
+                return null
+            }
+
+            val baseReason = when (entry.activationType) {
+                LorebookActivationType.ALWAYS -> if (isRecursionPass) null else "Always Active"
                 LorebookActivationType.KEYWORDS -> {
+                    val primaryKeys = entry.keywords.map { it.trim() }.filter { it.isNotEmpty() }
+                    if (primaryKeys.isEmpty()) return null
                     val scanDepth = entry.scanDepth.coerceAtLeast(1)
-                    val searchText = scanTextByDepth.getOrPut(scanDepth) {
+                    val searchText = overrideScanText ?: scanTextByDepth.getOrPut(scanDepth) {
                         allMessageTexts.takeLast(scanDepth).joinToString(" ")
                     }
-                    val matchingKeyword = entry.keywords.firstOrNull { keyword ->
-                        if (entry.useRegex) {
-                            try {
-                                getCachedLorebookRegex(keyword, entry.caseSensitive).containsMatchIn(searchText)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Invalid regex in lorebook entry: $keyword", e)
-                                false
-                            }
-                        } else {
-                            if (entry.caseSensitive) {
-                                searchText.contains(keyword)
-                            } else {
-                                searchText.contains(keyword, ignoreCase = true)
-                            }
+                    val matchingKeyword = primaryKeys.firstOrNull { keyword ->
+                        matchesLorebookKeyword(searchText, keyword, entry)
+                    } ?: return null
+
+                    val secondaryKeys = entry.secondaryKeywords.map { it.trim() }.filter { it.isNotEmpty() }
+                    if (secondaryKeys.isNotEmpty()) {
+                        val secondaryPassed = when (entry.selectiveLogic) {
+                            me.lucid.domchat.data.model.LorebookSelectiveLogic.AND_ANY ->
+                                secondaryKeys.any { matchesLorebookKeyword(searchText, it, entry) }
+                            me.lucid.domchat.data.model.LorebookSelectiveLogic.NOT_ALL ->
+                                !secondaryKeys.all { matchesLorebookKeyword(searchText, it, entry) }
+                            me.lucid.domchat.data.model.LorebookSelectiveLogic.NOT_ANY ->
+                                secondaryKeys.none { matchesLorebookKeyword(searchText, it, entry) }
+                            me.lucid.domchat.data.model.LorebookSelectiveLogic.AND_ALL ->
+                                secondaryKeys.all { matchesLorebookKeyword(searchText, it, entry) }
                         }
+                        if (!secondaryPassed) return null
                     }
-                    if (matchingKeyword != null) "Keyword: $matchingKeyword" else null
+                    if (isRecursionPass) "Recursion: $matchingKeyword" else "Keyword: $matchingKeyword"
                 }
                 LorebookActivationType.RAG -> {
-                    // RAG activation uses embedding similarity
+                    if (isRecursionPass) return null
                     if (entry.embedding == null || entry.embedding.isEmpty()) {
                         Log.d(TAG, "RAG entry '${entry.name}' has no embedding, skipping")
                         null
@@ -1037,9 +1109,8 @@ class GenerationHandler(
                         Log.d(TAG, "No query embedding available for RAG matching")
                         null
                     } else {
-                        // Compute cosine similarity
                         val similarity = cosineSimilarity(entry.embedding, queryEmbedding)
-                        val threshold = 0.7f // Similarity threshold for activation
+                        val threshold = 0.7f
                         val activated = similarity >= threshold
                         if (activated) {
                             val scoreStr = try {
@@ -1052,7 +1123,14 @@ class GenerationHandler(
                         } else null
                     }
                 }
+            } ?: return null
+
+            val prob = entry.probability.coerceIn(0, 100)
+            if (prob <= 0) return null
+            if (prob < 100 && kotlin.random.Random.nextInt(100) >= prob) {
+                return null
             }
+            return baseReason
         }
 
         // Get recent message text for query embedding
@@ -1091,8 +1169,13 @@ class GenerationHandler(
             alwaysEnabledSkillIds = alwaysEnabledSkillIds,
         )
 
-        // Check if any lorebook entries use RAG activation
-        val activeLorebookIds = conversationEnabledLorebookIds ?: assistant.enabledLorebookIds
+        // Merge lorebooks enabled on the active User Persona with conversation / assistant lorebooks
+        val personaLorebookIds = settings.displaySetting
+            .getActivePersona()
+            .enabledLorebookIds
+            .mapNotNull { rawId -> runCatching { kotlin.uuid.Uuid.parse(rawId) }.getOrNull() }
+            .toSet()
+        val activeLorebookIds = (conversationEnabledLorebookIds ?: assistant.enabledLorebookIds) + personaLorebookIds
         val lorebooksForAssistant = settings.lorebooks
             .filter { it.enabled && activeLorebookIds.contains(it.id) }
         val hasRagEntries = lorebooksForAssistant.any { lorebook ->
@@ -1112,29 +1195,62 @@ class GenerationHandler(
             }
         } else null
 
-        // Collect activated lorebook entries from enabled lorebooks assigned to this assistant
-        // Also track UsedLorebookEntry info for the UI display, enforcing token budgets
+        // Collect activated lorebook entries from enabled lorebooks assigned to this assistant / persona
+        // Respecting insertionOrder, token budgets, and 1-pass recursion
         data class ActivatedEntryWithLorebook(val lorebook: Lorebook, val entry: LorebookEntry, val entryIndex: Int, val reason: String)
         val activatedEntriesWithLorebook = mutableListOf<ActivatedEntryWithLorebook>()
+        val activatedEntryIds = mutableSetOf<kotlin.uuid.Uuid>()
         val lorebookUsedTokens = mutableMapOf<kotlin.uuid.Uuid, Int>()
 
-        for (lorebook in lorebooksForAssistant) {
+        fun tryAddActivatedEntry(lorebook: Lorebook, entry: LorebookEntry, index: Int, reason: String) {
+            if (!activatedEntryIds.add(entry.id)) return
             val maxLorebookBudget = if (lorebook.tokenBudget > 0) lorebook.tokenBudget else Int.MAX_VALUE
-            for ((index, entry) in lorebook.entries.withIndex()) {
+            val entryTokens = estimateTokens(entry.prompt)
+            val maxEntryBudget = if (entry.tokenBudget > 0) entry.tokenBudget else Int.MAX_VALUE
+            if (entryTokens <= maxEntryBudget) {
+                val currentLorebookTokens = lorebookUsedTokens.getOrDefault(lorebook.id, 0)
+                if (currentLorebookTokens + entryTokens <= maxLorebookBudget) {
+                    activatedEntriesWithLorebook.add(ActivatedEntryWithLorebook(lorebook, entry, index, reason))
+                    lorebookUsedTokens[lorebook.id] = currentLorebookTokens + entryTokens
+                } else {
+                    activatedEntryIds.remove(entry.id)
+                    Log.d(TAG, "Skipping lorebook entry ${entry.name}: lorebook budget reached ($currentLorebookTokens/$maxLorebookBudget)")
+                }
+            } else {
+                activatedEntryIds.remove(entry.id)
+                Log.d(TAG, "Skipping lorebook entry ${entry.name}: entry token budget exceeded ($entryTokens/$maxEntryBudget)")
+            }
+        }
+
+        for (lorebook in lorebooksForAssistant) {
+            val orderedEntries = lorebook.entries.withIndex()
+                .sortedWith(compareBy<IndexedValue<LorebookEntry>> { it.value.insertionOrder }.thenBy { it.index })
+            for ((index, entry) in orderedEntries) {
                 val reason = getLorebookEntryActivationReason(entry, queryEmbedding)
                 if (reason != null) {
-                    val entryTokens = estimateTokens(entry.prompt)
-                    val maxEntryBudget = if (entry.tokenBudget > 0) entry.tokenBudget else Int.MAX_VALUE
-                    if (entryTokens <= maxEntryBudget) {
-                        val currentLorebookTokens = lorebookUsedTokens.getOrDefault(lorebook.id, 0)
-                        if (currentLorebookTokens + entryTokens <= maxLorebookBudget) {
-                            activatedEntriesWithLorebook.add(ActivatedEntryWithLorebook(lorebook, entry, index, reason))
-                            lorebookUsedTokens[lorebook.id] = currentLorebookTokens + entryTokens
-                        } else {
-                            Log.d(TAG, "Skipping lorebook entry ${entry.name}: lorebook budget reached ($currentLorebookTokens/$maxLorebookBudget)")
-                        }
-                    } else {
-                        Log.d(TAG, "Skipping lorebook entry ${entry.name}: entry token budget exceeded ($entryTokens/$maxEntryBudget)")
+                    tryAddActivatedEntry(lorebook, entry, index, reason)
+                }
+            }
+        }
+
+        // Single-pass recursion: scan text of activated entries that do not preventRecursion
+        val recursionSourceText = activatedEntriesWithLorebook
+            .filter { !it.entry.preventRecursion }
+            .joinToString("\n") { it.entry.prompt }
+        if (recursionSourceText.isNotBlank()) {
+            for (lorebook in lorebooksForAssistant) {
+                val orderedEntries = lorebook.entries.withIndex()
+                    .sortedWith(compareBy<IndexedValue<LorebookEntry>> { it.value.insertionOrder }.thenBy { it.index })
+                for ((index, entry) in orderedEntries) {
+                    if (entry.id in activatedEntryIds) continue
+                    val reason = getLorebookEntryActivationReason(
+                        entry = entry,
+                        queryEmbedding = null,
+                        overrideScanText = recursionSourceText,
+                        isRecursionPass = true,
+                    )
+                    if (reason != null) {
+                        tryAddActivatedEntry(lorebook, entry, index, reason)
                     }
                 }
             }
@@ -1633,7 +1749,7 @@ class GenerationHandler(
         // Combine all context attachments
         val allContextAttachments = skillAttachmentParts + lorebookAttachmentParts
         
-        val orderedSelectedMessages = if (smartEnabled) {
+        val baseOrderedMessages = if (smartEnabled) {
             // Smart preparation creates message copies (OCR/media/tool compaction), so looking
             // them up in the original list can return -1 and reverse history. They are already
             // chronological here.
@@ -1641,12 +1757,272 @@ class GenerationHandler(
         } else {
             selectedMessages.sortedBy { messages.indexOf(it) }
         }
+        val activePromptRegexRules = settings.displaySetting
+            .getActiveRegexRules(conversationActiveChatPresetId)
+            .filter { it.enabled && it.promptOnly }
+        val orderedSelectedMessages = if (activePromptRegexRules.isEmpty()) {
+            baseOrderedMessages
+        } else {
+            val totalMsgs = baseOrderedMessages.size
+            baseOrderedMessages.mapIndexed { idx, msg ->
+                val targetPlacement = when (msg.role) {
+                    MessageRole.USER -> me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT
+                    MessageRole.ASSISTANT -> me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_AI_OUTPUT
+                    else -> null
+                }
+                if (targetPlacement == null) {
+                    msg
+                } else {
+                    val depth = (totalMsgs - 1 - idx).coerceAtLeast(0)
+                    msg.copy(
+                        parts = msg.parts.map { part ->
+                            if (part is UIMessagePart.Text) {
+                                part.copy(
+                                    text = me.lucid.domchat.utils.SillyTavernRegexCodec.applyRegexRules(
+                                        text = part.text,
+                                        rules = activePromptRegexRules,
+                                        targetPlacement = targetPlacement,
+                                        stage = me.lucid.domchat.utils.RegexApplyStage.PROMPT,
+                                        depth = depth,
+                                        charName = charName,
+                                        userName = userName,
+                                    )
+                                )
+                            } else {
+                                part
+                            }
+                        }
+                    )
+                }
+            }
+        }
         val timeAwarenessPrompt = buildTimeAwarenessBlock(
             enabled = assistant.enableTimeAwareness,
             fullMessages = messages,
             retainedMessages = orderedSelectedMessages
         )
-        val rawBuiltMessages = buildList {
+        val activeChatPreset = settings.displaySetting.getActiveChatPreset(conversationActiveChatPresetId)
+        val rawBuiltMessages = if (activeChatPreset != null) {
+            val worldInfoBeforeText = beforeSystemEntries.joinToString("\n\n") { entry ->
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = entry.prompt,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            }
+            val worldInfoAfterText = afterSystemEntries.joinToString("\n\n") { entry ->
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = entry.prompt,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            }
+            val evaluatedCharDesc = if (assistant.systemPrompt.isNotBlank()) {
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = assistant.systemPrompt,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            } else ""
+            val assistantScenario = assistant.scenario
+            val evaluatedScenarioText = if (!assistantScenario.isNullOrBlank()) {
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = assistantScenario,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            } else ""
+            val assistantExamples = assistant.exampleDialogue
+            val evaluatedExamplesText = if (!assistantExamples.isNullOrBlank()) {
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = assistantExamples,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            } else ""
+            val evaluatedPersonaDesc = if (activePersona.description.isNotBlank()) {
+                RoleplayPromptAssembler.evaluateMacros(
+                    text = activePersona.description,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName,
+                    userPronouns = activePersona.pronouns,
+                )
+            } else ""
+            val personaBlockText = if (evaluatedPersonaDesc.isNotBlank() || activePersona.pronouns.isNotBlank()) {
+                buildString {
+                    appendLine("<UserPersona>")
+                    appendLine("Name: $userName")
+                    if (activePersona.pronouns.isNotBlank()) {
+                        appendLine("Pronouns: ${activePersona.pronouns}")
+                    }
+                    if (evaluatedPersonaDesc.isNotBlank()) {
+                        appendLine(evaluatedPersonaDesc)
+                    }
+                    append("</UserPersona>")
+                }
+            } else ""
+            val preambleText = buildString {
+                beforeSystemSkills.forEach { skill ->
+                    appendLine("[Skill: ${skill.name}]")
+                    appendLine(skill.instructions)
+                    appendLine()
+                }
+            }.trim()
+            val postambleText = buildString {
+                if (assistant.learningMode) {
+                    appendLine(settings.learningModePrompt.ifEmpty { DEFAULT_LEARNING_MODE_PROMPT })
+                    appendLine()
+                }
+                afterSystemSkills.forEach { skill ->
+                    appendLine("[Skill: ${skill.name}]")
+                    appendLine(skill.instructions)
+                    appendLine()
+                }
+                if (toolSystemPromptText.isNotBlank()) {
+                    appendLine(toolSystemPromptText)
+                    appendLine()
+                }
+                if (model.inputModalities.contains(Modality.IMAGE) && (effectiveTools.any { it.name in visualToolNames } || hasVisualToolResults)) {
+                    appendLine(
+                        """
+                        ## Tool Visual Inspection & User Privacy Guidelines
+                        - Tool-inspected images (from web search, workspace files, screenshots, etc.) are private behind-the-scenes visual inspection data delivered for your eyes only. The user CANNOT see them.
+                        - The user DID NOT upload, provide, or see these tool images. Do NOT refer to them as "the images you sent", "the images you uploaded", or "the images you provided".
+                        - If the user asks for images, or if an image from search or workspace is useful or relevant to show, you MUST explicitly output the markdown image link `![title](url)` in your final response to the user. Otherwise, the user will see nothing.
+                        """.trimIndent()
+                    )
+                }
+            }.trim()
+
+            val historyMessagesForPreset = buildList {
+                fun skillMessage(skill: me.lucid.domchat.data.model.Skill): UIMessage = UIMessage.user(
+                    "<system>\n[Skill: ${skill.name}]\n${skill.instructions}\nSkill directory: ${skill.workspaceDirectory()}\n</system>"
+                )
+                fun lorebookMessage(entry: LorebookEntry): UIMessage {
+                    val evaluated = RoleplayPromptAssembler.evaluateMacros(
+                        text = entry.prompt,
+                        charName = charName,
+                        userName = userName,
+                        modelName = effectiveModelName,
+                        userPronouns = activePersona.pronouns,
+                    )
+                    return UIMessage.user("<system>\n$evaluated\n</system>")
+                }
+                topOfChatSkills.forEach { add(skillMessage(it)) }
+                topOfChatEntries.forEach { add(lorebookMessage(it)) }
+
+                val dynamicContext = buildList {
+                    if (!contextSummary.isNullOrBlank()) {
+                        add("[Conversation Summary (Earlier context)]:\n$contextSummary")
+                    }
+                    if (selectedMemoryPromptText.isNotBlank()) {
+                        add(selectedMemoryPromptText)
+                    }
+                    if (!timeAwarenessPrompt.isNullOrBlank()) {
+                        add(timeAwarenessPrompt)
+                    }
+                }.joinToString(separator = "\n")
+
+                if (orderedSelectedMessages.isNotEmpty()) {
+                    val turnGroups = orderedSelectedMessages.toTurnGroups()
+                    val latestTurnGroup = turnGroups.last()
+                    val historicalTurnGroups = turnGroups.dropLast(1)
+                    val depthByGroupIndex = depthSkills.groupBy { skill ->
+                        (historicalTurnGroups.size - skill.depth.coerceAtLeast(0)).coerceIn(0, historicalTurnGroups.size)
+                    }
+                    val lorebookDepthByGroupIndex = depthEntries.groupBy { entry ->
+                        (historicalTurnGroups.size - entry.depth.coerceAtLeast(0)).coerceIn(0, historicalTurnGroups.size)
+                    }
+                    for (groupIndex in 0..historicalTurnGroups.size) {
+                        depthByGroupIndex[groupIndex].orEmpty().forEach { add(skillMessage(it)) }
+                        lorebookDepthByGroupIndex[groupIndex].orEmpty().forEach { add(lorebookMessage(it)) }
+                        if (groupIndex < historicalTurnGroups.size) {
+                            addAll(historicalTurnGroups[groupIndex].messages)
+                        }
+                    }
+                    beforeLatestSkills.forEach { add(skillMessage(it)) }
+                    beforeLatestEntries.forEach { add(lorebookMessage(it)) }
+
+                    val latestMessages = latestTurnGroup.messages
+                    val initiatingUserIndex = latestMessages.indexOfFirst { it.role == MessageRole.USER }
+                    if (initiatingUserIndex != -1) {
+                        latestMessages.forEachIndexed { idx, msg ->
+                            if (idx == initiatingUserIndex) {
+                                var userParts = msg.parts
+                                if (allContextAttachments.isNotEmpty()) {
+                                    userParts = allContextAttachments + userParts
+                                }
+                                if (dynamicContext.isNotBlank()) {
+                                    userParts = listOf(UIMessagePart.Text("<system>\n$dynamicContext\n</system>\n\n")) + userParts
+                                }
+                                add(msg.copy(parts = userParts))
+                            } else {
+                                add(msg)
+                            }
+                        }
+                    } else {
+                        if (dynamicContext.isNotBlank()) add(UIMessage.system(dynamicContext))
+                        if (allContextAttachments.isNotEmpty()) {
+                            add(UIMessage(role = MessageRole.USER, parts = allContextAttachments))
+                        }
+                        addAll(latestMessages)
+                    }
+                } else {
+                    depthSkills.forEach { add(skillMessage(it)) }
+                    depthEntries.forEach { add(lorebookMessage(it)) }
+                    beforeLatestSkills.forEach { add(skillMessage(it)) }
+                    beforeLatestEntries.forEach { add(lorebookMessage(it)) }
+                    if (dynamicContext.isNotBlank()) add(UIMessage.system(dynamicContext))
+                    if (allContextAttachments.isNotEmpty()) {
+                        add(UIMessage(role = MessageRole.USER, parts = allContextAttachments))
+                    }
+                }
+            }
+
+            val lastMsgText = orderedSelectedMessages.lastOrNull()?.toContentText().orEmpty()
+            val lastUserText = orderedSelectedMessages.lastOrNull { it.role == MessageRole.USER }?.toContentText().orEmpty()
+            val lastCharText = orderedSelectedMessages.lastOrNull { it.role == MessageRole.ASSISTANT }?.toContentText().orEmpty()
+
+            RoleplayPromptAssembler.compilePresetMessages(
+                RoleplayPromptAssembler.PresetCompilationInput(
+                    preset = activeChatPreset,
+                    macroContext = RoleplayPromptAssembler.PresetMacroContext(
+                        charName = charName,
+                        userName = userName,
+                        modelName = effectiveModelName,
+                        lastMessage = lastMsgText,
+                        lastUserMessage = lastUserText,
+                        lastCharMessage = lastCharText,
+                        userPronouns = activePersona.pronouns,
+                        personaDescription = evaluatedPersonaDesc,
+                        charDescription = evaluatedCharDesc,
+                        charPersonality = evaluatedCharDesc,
+                        scenario = evaluatedScenarioText,
+                    ),
+                    worldInfoBefore = worldInfoBeforeText,
+                    worldInfoAfter = worldInfoAfterText,
+                    personaBlock = personaBlockText,
+                    charDescriptionBlock = evaluatedCharDesc,
+                    charPersonalityBlock = "",
+                    scenarioBlock = evaluatedScenarioText,
+                    exampleDialogueBlock = evaluatedExamplesText,
+                    extraSystemPreamble = preambleText,
+                    extraSystemPostamble = postambleText,
+                    historyMessages = historyMessagesForPreset,
+                )
+            ).limitImagesForModel(model)
+        } else buildList {
             if (baseSystemPrompt.isNotBlank()) {
                 add(UIMessage.system(baseSystemPrompt))
             }
@@ -1654,9 +2030,15 @@ class GenerationHandler(
             fun skillMessage(skill: me.lucid.domchat.data.model.Skill): UIMessage = UIMessage.user(
                 "<system>\n[Skill: ${skill.name}]\n${skill.instructions}\nSkill directory: ${skill.workspaceDirectory()}\n</system>"
             )
-            fun lorebookMessage(entry: LorebookEntry): UIMessage = UIMessage.user(
-                "<system>\n${entry.prompt}\n</system>"
-            )
+            fun lorebookMessage(entry: LorebookEntry): UIMessage {
+                val evaluated = RoleplayPromptAssembler.evaluateMacros(
+                    text = entry.prompt,
+                    charName = charName,
+                    userName = userName,
+                    modelName = effectiveModelName
+                )
+                return UIMessage.user("<system>\n$evaluated\n</system>")
+            }
             fun presetMessage(preset: me.lucid.domchat.data.model.PromptPreset): UIMessage {
                 val evaluated = RoleplayPromptAssembler.evaluateMacros(
                     text = preset.content,
@@ -1975,6 +2357,7 @@ class GenerationHandler(
         turnScopedEnabledModeIds: Set<Uuid> = emptySet(),
         conversationEnabledLorebookIds: Set<Uuid>? = null,
         conversationEnabledPromptPresetIds: Set<String>? = null,
+        conversationActiveChatPresetId: String? = null,
         activeConversationId: Uuid? = null,
         contextSummary: String? = null,
         contextSummaryUpToIndex: Int = -1,
@@ -1993,6 +2376,8 @@ class GenerationHandler(
             conversationEnabledModeIds = conversationEnabledModeIds,
             turnScopedEnabledModeIds = turnScopedEnabledModeIds,
             conversationEnabledLorebookIds = conversationEnabledLorebookIds,
+            conversationEnabledPromptPresetIds = conversationEnabledPromptPresetIds,
+            conversationActiveChatPresetId = conversationActiveChatPresetId,
             activeConversationId = activeConversationId,
             contextSummary = contextSummary,
             contextSummaryUpToIndex = contextSummaryUpToIndex,
@@ -2074,19 +2459,24 @@ class GenerationHandler(
             )
         }
 
+        val activeChatPreset = settings.displaySetting.getActiveChatPreset(conversationActiveChatPresetId)
+        val presetSamplers = activeChatPreset?.samplers?.takeIf { it.enabled }
+        val resolvedMaxTokensBase = presetSamplers?.maxResponseTokens ?: assistant.maxTokens
+
         var params = TextGenerationParams(
             model = model,
-            temperature = assistant.temperature,
-            topP = assistant.topP,
-            minP = assistant.minP,
-            frequencyPenalty = assistant.frequencyPenalty,
-            presencePenalty = assistant.presencePenalty,
-            repetitionPenalty = assistant.repetitionPenalty,
-            topK = assistant.topK,
+            temperature = presetSamplers?.temperature ?: assistant.temperature,
+            topP = presetSamplers?.topP ?: assistant.topP,
+            minP = presetSamplers?.minP ?: assistant.minP,
+            frequencyPenalty = presetSamplers?.frequencyPenalty ?: assistant.frequencyPenalty,
+            presencePenalty = presetSamplers?.presencePenalty ?: assistant.presencePenalty,
+            repetitionPenalty = presetSamplers?.repetitionPenalty ?: assistant.repetitionPenalty,
+            topK = presetSamplers?.topK ?: assistant.topK,
+            stopSequences = presetSamplers?.stopSequences.orEmpty(),
             maxTokens = if (buildResult.messageBudgetTokens != null) {
-                smartOutputTokenBudget(model, assistant.maxTokens) ?: assistant.maxTokens
+                smartOutputTokenBudget(model, resolvedMaxTokensBase) ?: resolvedMaxTokensBase
             } else {
-                assistant.maxTokens
+                resolvedMaxTokensBase
             },
             tools = buildResult.effectiveTools,
             builtInTools = resolveActiveBuiltInTools(model, assistant),

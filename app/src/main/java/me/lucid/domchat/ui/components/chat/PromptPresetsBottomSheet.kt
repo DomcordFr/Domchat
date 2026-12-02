@@ -1,382 +1,210 @@
 package me.lucid.domchat.ui.components.chat
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
-import me.lucid.domchat.ui.theme.LocalDarkMode
-import me.lucid.domchat.ui.modifier.fadeEdges
-import java.util.Locale
-import me.lucid.domchat.ui.components.ui.DomChatGlassSwitch
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Psychology
-import kotlin.math.roundToInt
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
+import me.lucid.domchat.Screen
+import me.lucid.domchat.data.model.LiquidGlassMode
 import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.datastore.SettingsStore
+import me.lucid.domchat.data.datastore.getActiveChatPreset
+import me.lucid.domchat.data.datastore.normalizeChatPresets
+import me.lucid.domchat.data.model.ChatPreset
 import me.lucid.domchat.data.model.Conversation
-import me.lucid.domchat.data.model.LiquidGlassMode
-import me.lucid.domchat.data.model.PresetInjectionPosition
-import me.lucid.domchat.data.model.PromptPreset
-import me.lucid.domchat.ui.context.LocalToaster
+import me.lucid.domchat.data.model.PresetBlockPosition
+import me.lucid.domchat.data.model.PresetBlockRole
+import me.lucid.domchat.data.model.PresetPromptBlock
+import me.lucid.domchat.data.model.StandardPresetMarkers
+import me.lucid.domchat.ui.components.ui.DomChatGlassSwitch
+import me.lucid.domchat.ui.context.LocalNavController
 import me.lucid.domchat.ui.hooks.HapticPattern
-import me.lucid.domchat.ui.hooks.rememberAmoledDarkMode
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
+import me.lucid.domchat.ui.modifier.fadeEdges
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
-import me.lucid.domchat.ui.components.ui.DomChatDestructiveConfirmDialog
-import me.lucid.domchat.ui.components.ui.DomChatGlassChip
-import me.lucid.domchat.ui.components.ui.DomChatGlassPillButton
-import me.lucid.domchat.ui.components.ui.DomChatSlider
-import me.lucid.domchat.ui.components.ui.ToastType
-import me.lucid.domchat.ui.modifier.ApplyDialogWindowBlur
 import org.koin.compose.koinInject
+import java.util.Locale
+
+@Composable
+private fun Modifier.chatPopoverGlass(
+    shape: Shape,
+    isFrosted: Boolean,
+    highlighted: Boolean = false,
+    isFloatingControl: Boolean = false,
+): Modifier = if (isFrosted) {
+    this.frostedGlassSurface(
+        shape = shape,
+        borderWidth = if (highlighted) 1.dp else 0.5.dp,
+        specularBrush = if (highlighted) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+        fillColor = Color.Transparent,
+    )
+} else {
+    this.liquidGlassSurface(
+        shape = shape,
+        borderWidth = if (highlighted) 1.dp else 0.5.dp,
+        specularBrush = if (highlighted) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+        fillColor = Color.Transparent,
+        glassMode = LiquidGlassMode.BALANCED_BLEND,
+        isFloatingControl = isFloatingControl,
+    )
+}
 
 /**
- * Single selectable position button for the 2x2 injection-position grid.
+ * Liquid Glass chat popover for switching active presets and toggling
+ * individual prompt blocks and regex scripts. Tapping `+` opens full management
+ * in [Screen.SettingPresets].
  */
 @Composable
-private fun PositionButton(
-    label: String,
-    position: PresetInjectionPosition,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+fun PromptPresetsBottomSheet(
+    settings: Settings,
+    conversation: Conversation,
+    onUpdateConversation: (Conversation) -> Unit,
+    onDismissRequest: () -> Unit,
 ) {
-    val btnShape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        color = Color.Transparent,
-        shape = btnShape,
-        modifier = modifier.liquidGlassSurface(
-            shape = btnShape,
-            fillColor = Color.White.copy(alpha = 0.05f),
+    val settingsStore: SettingsStore = koinInject()
+    val navController = LocalNavController.current
+    val scope = rememberCoroutineScope()
+    val haptics = rememberPremiumHaptics()
 
-            borderWidth = if (selected) 1.dp else 0.5.dp,
-            specularBrush = if (selected) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp, horizontal = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 12.5.sp
-                ),
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-                maxLines = 1,
-            )
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+    val isFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
+    val normalizedDisplay = remember(settings.displaySetting) {
+        settings.displaySetting.normalizeChatPresets()
+    }
+    val allPresets = normalizedDisplay.chatPresets
+    val activePreset = normalizedDisplay.getActiveChatPreset(conversation.activeChatPresetId)
+    val activeBlocks = activePreset?.prompts.orEmpty()
+    val presetRegexes = activePreset?.regexes.orEmpty()
+    val globalRegexes = normalizedDisplay.globalRegexes
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Presets, 1 = Prompts & Regexes
+
+    fun activatePreset(presetId: String?) {
+        haptics.perform(HapticPattern.Pop)
+        if (conversation.activeChatPresetId != null) {
+            onUpdateConversation(conversation.copy(activeChatPresetId = null))
+        }
+        scope.launch {
+            settingsStore.update { cur ->
+                val disp = cur.displaySetting.normalizeChatPresets()
+                cur.copy(displaySetting = disp.copy(activeChatPresetId = presetId))
+            }
+        }
+    }
+
+    fun toggleBlock(blockIdentifier: String, enabled: Boolean) {
+        val current = activePreset ?: return
+        haptics.perform(HapticPattern.Pop)
+        val updatedPreset = current.copy(
+            prompts = current.prompts.map { block ->
+                if (block.identifier == blockIdentifier) block.copy(enabled = enabled) else block
+            },
+            updatedAt = System.currentTimeMillis(),
+        )
+        scope.launch {
+            settingsStore.update { cur ->
+                val disp = cur.displaySetting.normalizeChatPresets()
+                cur.copy(
+                    displaySetting = disp.copy(
+                        chatPresets = disp.chatPresets.map { if (it.id == updatedPreset.id) updatedPreset else it }
+                    )
                 )
             }
         }
     }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PromptPresetsBottomSheet(
-    settings: Settings,
-    conversation: Conversation? = null,
-    onUpdateConversation: ((Conversation) -> Unit)? = null,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val settingsStore: SettingsStore = koinInject()
-    val scope = rememberCoroutineScope()
-    val toaster = LocalToaster.current
-    val haptics = rememberPremiumHaptics(enabled = settings.displaySetting.enableUIHaptics)
-    val amoledMode by rememberAmoledDarkMode()
-    val isDark = LocalDarkMode.current
+    fun togglePresetRegex(ruleId: String, enabled: Boolean) {
+        val current = activePreset ?: return
+        haptics.perform(HapticPattern.Pop)
+        val updatedPreset = current.copy(
+            regexes = current.regexes.map { rule ->
+                if (rule.id == ruleId) rule.copy(enabled = enabled) else rule
+            },
+            updatedAt = System.currentTimeMillis(),
+        )
+        scope.launch {
+            settingsStore.update { cur ->
+                val disp = cur.displaySetting.normalizeChatPresets()
+                cur.copy(
+                    displaySetting = disp.copy(
+                        chatPresets = disp.chatPresets.map { if (it.id == updatedPreset.id) updatedPreset else it }
+                    )
+                )
+            }
+        }
+    }
 
-    val borderBrush = LiquidGlassTokens.SpecularBorderSubtle
-    val isFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
-    val presetCardFill = Color.White.copy(alpha = 0.05f)
-    @Composable
-    fun glassSurface(shape: Shape): Modifier = if (isFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = shape,
-            borderWidth = 0.5.dp,
-            specularBrush = borderBrush,
-            fillColor = presetCardFill,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = shape,
-            borderWidth = 0.5.dp,
-            specularBrush = borderBrush,
-            fillColor = presetCardFill,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
+    fun toggleGlobalRegex(ruleId: String, enabled: Boolean) {
+        haptics.perform(HapticPattern.Pop)
+        scope.launch {
+            settingsStore.update { cur ->
+                val disp = cur.displaySetting.normalizeChatPresets()
+                cur.copy(
+                    displaySetting = disp.copy(
+                        globalRegexes = disp.globalRegexes.map { rule ->
+                            if (rule.id == ruleId) rule.copy(enabled = enabled) else rule
+                        }
+                    )
+                )
+            }
+        }
     }
 
     val overscrollAbsorber = remember {
         object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                return available
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                return available
-            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
         }
     }
-
-    val allPresets = settings.displaySetting.promptPresets
-
-    // If conversation is provided and has specific overrides, use those; otherwise use global settings
-    val effectiveEnabledIds = remember(conversation?.enabledPromptPresetIds, settings.displaySetting.globalEnabledPromptPresetIds) {
-        conversation?.enabledPromptPresetIds ?: settings.displaySetting.globalEnabledPromptPresetIds
-    }
-
-    val isChatSpecific = conversation?.enabledPromptPresetIds != null
-
-    var isEditingOrCreating by remember { mutableStateOf(false) }
-    var presetSearchQuery by remember { mutableStateOf("") }
-    var debouncedPresetQuery by remember { mutableStateOf("") }
-    var editingTargetId by remember { mutableStateOf<String?>(null) }
-
-    // 250ms debouncer for preset search
-    LaunchedEffect(Unit) {
-        snapshotFlow { presetSearchQuery }
-            .debounce(250)
-            .distinctUntilChanged()
-            .collect { debouncedPresetQuery = it.trim().lowercase() }
-    }
-
-    val filteredPresets = allPresets.filter { preset ->
-        debouncedPresetQuery.isEmpty() ||
-            preset.name.lowercase().contains(debouncedPresetQuery) ||
-            preset.description.lowercase().contains(debouncedPresetQuery) ||
-            preset.content.lowercase().contains(debouncedPresetQuery)
-    }
-    var presetToDelete by remember { mutableStateOf<PromptPreset?>(null) }
-    var formName by remember { mutableStateOf("") }
-    var formDescription by remember { mutableStateOf("") }
-    var formContent by remember { mutableStateOf("") }
-    var formPosition by remember { mutableStateOf(PresetInjectionPosition.SYSTEM_PROMPT) }
-    var formDepth by remember { mutableStateOf(0) }
-
-    fun openCreate() {
-        editingTargetId = null
-        formName = ""
-        formDescription = ""
-        formContent = ""
-        formPosition = PresetInjectionPosition.SYSTEM_PROMPT
-        formDepth = 0
-        isEditingOrCreating = true
-    }
-
-    fun savePreset() {
-        val targetName = formName.trim().ifBlank { "Custom Preset" }
-        scope.launch {
-            settingsStore.update { cur ->
-                val display = cur.displaySetting
-                val updatedList = if (editingTargetId == null) {
-                    val newP = PromptPreset(
-                        name = targetName,
-                        content = formContent.trim(),
-                        description = formDescription.trim(),
-                        injectionPosition = formPosition,
-                        depth = formDepth
-                    )
-                    display.promptPresets + newP
-                } else {
-                    display.promptPresets.map { p ->
-                        if (p.id == editingTargetId) {
-                            p.copy(
-                                name = targetName,
-                                content = formContent.trim(),
-                                description = formDescription.trim(),
-                                injectionPosition = formPosition,
-                                depth = formDepth
-                            )
-                        } else p
-                    }
-                }
-                cur.copy(displaySetting = display.copy(promptPresets = updatedList))
-            }
-            isEditingOrCreating = false
-        }
-    }
-
-    fun deletePreset(id: String) {
-        scope.launch {
-            settingsStore.update { cur ->
-                val display = cur.displaySetting
-                val updatedList = display.promptPresets.filterNot { it.id == id }
-                val updatedGlobal = display.globalEnabledPromptPresetIds - id
-                cur.copy(
-                    displaySetting = display.copy(
-                        promptPresets = updatedList,
-                        globalEnabledPromptPresetIds = updatedGlobal
-                    )
-                )
-            }
-            if (conversation != null && onUpdateConversation != null) {
-                val curSet = conversation.enabledPromptPresetIds ?: settings.displaySetting.globalEnabledPromptPresetIds
-                onUpdateConversation(conversation.copy(enabledPromptPresetIds = curSet - id))
-            }
-        }
-    }
-
-    fun togglePreset(id: String, enabled: Boolean) {
-        haptics.perform(HapticPattern.Tick)
-        val newSet = if (enabled) effectiveEnabledIds + id else effectiveEnabledIds - id
-
-        if (conversation != null && onUpdateConversation != null) {
-            // Per-chat mode
-            onUpdateConversation(conversation.copy(enabledPromptPresetIds = newSet))
-        } else {
-            // Global mode
-            scope.launch {
-                settingsStore.update { cur ->
-                    cur.copy(
-                        displaySetting = cur.displaySetting.copy(globalEnabledPromptPresetIds = newSet)
-                    )
-                }
-            }
-        }
-    }
-
-    fun toggleAll(enableAll: Boolean) {
-        haptics.perform(HapticPattern.Pop)
-        val targetSet = if (enableAll) allPresets.map { it.id }.toSet() else emptySet()
-
-        if (conversation != null && onUpdateConversation != null) {
-            onUpdateConversation(conversation.copy(enabledPromptPresetIds = targetSet))
-        } else {
-            scope.launch {
-                settingsStore.update { cur ->
-                    cur.copy(
-                        displaySetting = cur.displaySetting.copy(globalEnabledPromptPresetIds = targetSet)
-                    )
-                }
-            }
-        }
-    }
-
-    fun resetToGlobal() {
-        haptics.perform(HapticPattern.Pop)
-        if (conversation != null && onUpdateConversation != null) {
-            onUpdateConversation(conversation.copy(enabledPromptPresetIds = null))
-        }
-    }
-
-    fun movePreset(fromIndex: Int, toIndex: Int) {
-        if (fromIndex !in allPresets.indices || toIndex !in allPresets.indices) return
-        val mutable = allPresets.toMutableList()
-        val item = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, item)
-        scope.launch {
-            settingsStore.update { cur ->
-                cur.copy(displaySetting = cur.displaySetting.copy(promptPresets = mutable))
-            }
-        }
-    }
-
-    ApplyDialogWindowBlur()
 
     DomChatInWindowBottomSheet(
         visible = true,
@@ -385,568 +213,501 @@ fun PromptPresetsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 16.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             DomChatSheetHeader(
                 title = "Prompt Presets",
-                modifier = Modifier.padding(horizontal = 20.dp),
-                onCloseClick = {
-                    if (isEditingOrCreating) {
-                        isEditingOrCreating = false
-                    } else {
-                        onDismissRequest()
-                    }
-                },
+                subtitle = "Active: ${activePreset?.name ?: "Default"}",
                 actions = {
-                    if (!isEditingOrCreating) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .liquidGlassSurface(
-                                    shape = CircleShape,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                                    isFloatingControl = true,
-                                )
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.perform(HapticPattern.Pop)
-                                    openCreate()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "New Preset",
-                                tint = Color.White.copy(alpha = 0.92f),
-                                modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .chatPopoverGlass(
+                                shape = CircleShape,
+                                isFrosted = isFrosted,
+                                highlighted = false,
+                                isFloatingControl = true,
                             )
-                        }
+                            .clip(CircleShape)
+                            .clickable {
+                                haptics.perform(HapticPattern.Pop)
+                                onDismissRequest()
+                                navController.navigate(Screen.SettingPresets)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Manage Prompt Presets",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 },
+                onCloseClick = onDismissRequest,
             )
 
-            if (!isEditingOrCreating) {
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    DomChatSearchBar(
-                        value = presetSearchQuery,
-                        onValueChange = { presetSearchQuery = it },
-                        placeholder = "Search presets...",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            // Gliding Liquid Glass segmented tab bar
+            val tabs = listOf(
+                "Presets",
+                if (activeBlocks.isNotEmpty()) "Prompts (${activeBlocks.count { it.enabled }})" else "Prompts",
+            )
+            me.lucid.domchat.ui.motion.LiquidGlassSegmentedTabs(
+                tabs = tabs,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                height = 40.dp,
+                fontSize = 12.5.sp,
+                useRealLiquidGlass = true,
+            )
 
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            val canScrollUp by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
-            val canScrollDown by remember { androidx.compose.runtime.derivedStateOf { listState.canScrollForward } }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
-                    .nestedScroll(overscrollAbsorber)
-                    .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 40f),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 44.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-
-        item {
-            val allEnabled = allPresets.isNotEmpty() && allPresets.all { it.id in effectiveEnabledIds }
-            val cardShape = RoundedCornerShape(18.dp)
-            Surface(
-                color = Color.Transparent,
-                shape = cardShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassSurface(
-                        shape = cardShape,
-                        fillColor = Color.Transparent,
-                        borderWidth = 0.5.dp,
-                        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                    )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize(spring(dampingRatio = 0.82f, stiffness = 400f))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Row 1: Enable / Disable All with Toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "All Presets",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White
-                            )
-                            Text(
-                                text = "${effectiveEnabledIds.size} of ${allPresets.size} active",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.65f)
-                            )
-                        }
-                        DomChatGlassSwitch(
-                            checked = allEnabled,
-                            onCheckedChange = { toggleAll(it) }
-                        )
-                    }
-
-                    HorizontalDivider(
-                        color = Color.White.copy(alpha = 0.08f),
-                        thickness = 0.5.dp
-                    )
-
-                    // Row 2: Scope badge + Reset button
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().height(26.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Scope",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.55f)
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .height(24.dp)
-                                        .liquidGlassSurface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            fillColor = Color.Transparent,
-                                            borderWidth = 0.5.dp,
-                                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                        )
-                                        .padding(horizontal = 8.dp)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = isChatSpecific,
-                                        contentAlignment = Alignment.Center,
-                                        transitionSpec = {
-                                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                                        },
-                                        label = "scope_badge_text"
-                                    ) { chatSpecific ->
-                                        Text(
-                                            text = if (chatSpecific) "Using Chat" else "Global",
-                                            fontSize = 11.sp,
-                                            lineHeight = 13.sp,
-                                            textAlign = TextAlign.Center,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (chatSpecific) Color.White else Color.White.copy(alpha = 0.85f)
-                                        )
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = isChatSpecific,
-                                enter = fadeIn(tween(200)) + expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 400f)),
-                                exit = fadeOut(tween(150)) + shrinkHorizontally(spring(dampingRatio = 0.8f, stiffness = 400f))
-                            ) {
-                                Surface(
-                                    onClick = { resetToGlobal() },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.Transparent,
-                                    modifier = Modifier
-                                        .height(24.dp)
-                                        .liquidGlassSurface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            fillColor = Color.Transparent,
-                                            borderWidth = 0.5.dp,
-                                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                        )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "Reset",
-                                            fontSize = 11.sp,
-                                            lineHeight = 13.sp,
-                                            textAlign = TextAlign.Center,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            // Inline Creator / Editor
+            // Direction-aware horizontal sliding tab transition
             AnimatedContent(
-                targetState = isEditingOrCreating,
+                targetState = selectedTab,
                 transitionSpec = {
-                    (expandVertically(spring(dampingRatio = 0.75f, stiffness = 350f)) + fadeIn()) togetherWith
-                        (shrinkVertically(spring(dampingRatio = 0.75f, stiffness = 350f)) + fadeOut())
+                    val forward = targetState > initialState
+                    val slideIn = slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 360f)) {
+                        if (forward) it / 3 else -it / 3
+                    } + fadeIn(tween(180))
+                    val slideOut = slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 360f)) {
+                        if (forward) -it / 3 else it / 3
+                    } + fadeOut(tween(140))
+                    slideIn togetherWith slideOut
                 },
-                contentAlignment = Alignment.TopCenter,
-            ) { visible ->
-                if (visible) {
-                    Surface(
-                        color = Color.Transparent,
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+                label = "preset_popover_tab",
+            ) { tab ->
+                if (tab == 0) {
+                    val presetListState = rememberLazyListState()
+                    val canScrollUp by remember { derivedStateOf { presetListState.canScrollBackward } }
+                    val canScrollDown by remember { derivedStateOf { presetListState.canScrollForward } }
+                    LazyColumn(
+                        state = presetListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp)
-                            .then(glassSurface(RoundedCornerShape(20.dp)))
+                            .heightIn(max = 370.dp)
+                            .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 40f)
+                            .nestedScroll(overscrollAbsorber),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (editingTargetId == null) "Create Prompt Preset" else "Edit Preset",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = formName,
-                            onValueChange = { formName = it },
-                            label = { Text("Preset Title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedBorderColor = Color.White.copy(alpha = 0.30f),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = Color.White.copy(alpha = 0.9f),
-                                focusedLabelColor = Color.White.copy(alpha = 0.8f),
-                                unfocusedLabelColor = Color.White.copy(alpha = 0.45f),
+                        item(key = "__default__") {
+                            PopoverPresetCard(
+                                name = "Default",
+                                subtitle = "Built-in character & chat layout",
+                                showStBadge = false,
+                                isActive = activePreset == null,
+                                isFrosted = isFrosted,
+                                onClick = { activatePreset(null) },
                             )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = formDescription,
-                            onValueChange = { formDescription = it },
-                            label = { Text("Short Description / Tagline") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedBorderColor = Color.White.copy(alpha = 0.30f),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = Color.White.copy(alpha = 0.9f),
-                                focusedLabelColor = Color.White.copy(alpha = 0.8f),
-                                unfocusedLabelColor = Color.White.copy(alpha = 0.45f),
+                        }
+                        items(items = allPresets, key = { it.id }) { preset ->
+                            PopoverPresetCard(
+                                name = preset.name,
+                                subtitle = formatPresetCompactMeta(preset),
+                                showStBadge = preset.isImportedFromST,
+                                isActive = activePreset?.id == preset.id,
+                                isFrosted = isFrosted,
+                                onClick = { activatePreset(preset.id) },
                             )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = formContent,
-                            onValueChange = { formContent = it },
-                            label = { Text("Instructions (supports {{char}}, {{user}})") },
-                            minLines = 4,
-                            maxLines = 8,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedBorderColor = Color.White.copy(alpha = 0.30f),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = Color.White.copy(alpha = 0.9f),
-                                focusedLabelColor = Color.White.copy(alpha = 0.8f),
-                                unfocusedLabelColor = Color.White.copy(alpha = 0.45f),
-                            )
-                        )
-
-                        val formEstTokens = (formContent.length / 3.8).roundToInt()
+                        }
+                        if (allPresets.isEmpty()) {
+                            item(key = "__empty_hint__") {
+                                val hintShape = RoundedCornerShape(16.dp)
+                                Surface(
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        onDismissRequest()
+                                        navController.navigate(Screen.SettingPresets)
+                                    },
+                                    shape = hintShape,
+                                    color = Color.Transparent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .chatPopoverGlass(shape = hintShape, isFrosted = isFrosted),
+                                ) {
+                                    Text(
+                                        text = "Tap + above to create a preset or import a SillyTavern .json file.",
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val hasAnyToggles = activeBlocks.isNotEmpty() || presetRegexes.isNotEmpty() || globalRegexes.isNotEmpty()
+                    if (!hasAnyToggles) {
+                        val emptyShape = RoundedCornerShape(16.dp)
                         Surface(
+                            shape = emptyShape,
                             color = Color.Transparent,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).then(glassSurface(RoundedCornerShape(12.dp)))
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .chatPopoverGlass(shape = emptyShape, isFrosted = isFrosted),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Psychology,
-                                        contentDescription = "Tokens",
-                                        tint = Color.White.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Estimated tokens",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                        color = Color.White.copy(alpha = 0.8f)
-                                    )
-                                }
-                                Text(
-                                    text = "~$formEstTokens · ${formContent.length} chars",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = "Injection Position",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                PositionButton(
-                                    label = "System",
-                                    position = PresetInjectionPosition.SYSTEM_PROMPT,
-                                    selected = formPosition == PresetInjectionPosition.SYSTEM_PROMPT,
-                                    onClick = {
-                                        haptics.perform(HapticPattern.Pop)
-                                        formPosition = PresetInjectionPosition.SYSTEM_PROMPT
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                PositionButton(
-                                    label = "Post-History",
-                                    position = PresetInjectionPosition.POST_HISTORY_INSTRUCTIONS,
-                                    selected = formPosition == PresetInjectionPosition.POST_HISTORY_INSTRUCTIONS,
-                                    onClick = {
-                                        haptics.perform(HapticPattern.Pop)
-                                        formPosition = PresetInjectionPosition.POST_HISTORY_INSTRUCTIONS
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                PositionButton(
-                                    label = "Before User",
-                                    position = PresetInjectionPosition.BEFORE_LAST_USER,
-                                    selected = formPosition == PresetInjectionPosition.BEFORE_LAST_USER,
-                                    onClick = {
-                                        haptics.perform(HapticPattern.Pop)
-                                        formPosition = PresetInjectionPosition.BEFORE_LAST_USER
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                PositionButton(
-                                    label = "At Depth",
-                                    position = PresetInjectionPosition.AT_DEPTH,
-                                    selected = formPosition == PresetInjectionPosition.AT_DEPTH,
-                                    onClick = {
-                                        haptics.perform(HapticPattern.Pop)
-                                        formPosition = PresetInjectionPosition.AT_DEPTH
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = formPosition == PresetInjectionPosition.AT_DEPTH,
-                            enter = expandVertically(animationSpec = spring(
-                                dampingRatio = 0.8f,
-                                stiffness = Spring.StiffnessLow
-                            )) + fadeIn(animationSpec = tween(400)),
-                            exit = shrinkVertically(animationSpec = spring(
-                                dampingRatio = 0.8f,
-                                stiffness = Spring.StiffnessLow
-                            )) + fadeOut(animationSpec = tween(300))
-                        ) {
-                            Column {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Depth (Messages from end)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "$formDepth",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                DomChatSlider(
-                                    value = formDepth.toFloat(),
-                                    onValueChange = { formDepth = it.toInt() },
-                                    valueRange = 0f..10f,
-                                    steps = 9,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            DomChatGlassPillButton(
-                                text = "Cancel",
-                                onClick = { isEditingOrCreating = false }
+                            Text(
+                                text = "Using Default layout. Switch to a preset or tap + to create or import presets and SillyTavern regex scripts.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(14.dp),
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            DomChatGlassPillButton(
-                                text = "Save Preset",
-                                accent = true,
-                                onClick = {
-                                    savePreset()
+                        }
+                    } else {
+                        val promptListState = rememberLazyListState()
+                        val canScrollUp by remember { derivedStateOf { promptListState.canScrollBackward } }
+                        val canScrollDown by remember { derivedStateOf { promptListState.canScrollForward } }
+                        LazyColumn(
+                            state = promptListState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 370.dp)
+                                .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 40f)
+                                .nestedScroll(overscrollAbsorber),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
+                        ) {
+                            items(items = activeBlocks, key = { "blk:${it.identifier}" }) { block ->
+                                PopoverPromptToggleRow(
+                                    block = block,
+                                    isFrosted = isFrosted,
+                                    onToggle = { enabled -> toggleBlock(block.identifier, enabled) },
+                                )
+                            }
+                            if (presetRegexes.isNotEmpty() || globalRegexes.isNotEmpty()) {
+                                item(key = "__regex_header__") {
+                                    Text(
+                                        text = "REGEX SCRIPTS",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp,
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        modifier = Modifier.padding(start = 4.dp, top = if (activeBlocks.isNotEmpty()) 6.dp else 0.dp),
+                                    )
                                 }
-                            )
+                                items(items = presetRegexes, key = { "prx:${it.id}" }) { rule ->
+                                    PopoverRegexToggleRow(
+                                        title = rule.scriptName.ifBlank { "Preset Regex" },
+                                        badge = "Preset",
+                                        subtitle = rule.findRegex.ifBlank { "Empty pattern" },
+                                        checked = rule.enabled,
+                                        isFrosted = isFrosted,
+                                        onToggle = { enabled -> togglePresetRegex(rule.id, enabled) },
+                                    )
+                                }
+                                items(items = globalRegexes, key = { "grx:${it.id}" }) { rule ->
+                                    PopoverRegexToggleRow(
+                                        title = rule.scriptName.ifBlank { "Global Regex" },
+                                        badge = "Global",
+                                        subtitle = rule.findRegex.ifBlank { "Empty pattern" },
+                                        checked = rule.enabled,
+                                        isFrosted = isFrosted,
+                                        onToggle = { enabled -> toggleGlobalRegex(rule.id, enabled) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            } // end if (visible)
-        }
-    } // end editor item
-
-    itemsIndexed(filteredPresets, key = { _, it: PromptPreset -> it.id }) { index: Int, preset: PromptPreset ->
-        val isEnabled = effectiveEnabledIds.contains(preset.id)
-        val snippet = preset.description.ifBlank { preset.content.take(140) }
-        val estTokens = (preset.content.length / 3.8).roundToInt()
-        val positionLabel = when (preset.injectionPosition) {
-            PresetInjectionPosition.SYSTEM_PROMPT -> "System"
-            PresetInjectionPosition.POST_HISTORY_INSTRUCTIONS -> "Post-History"
-            PresetInjectionPosition.BEFORE_LAST_USER -> "Before User"
-            PresetInjectionPosition.AT_DEPTH -> "At Depth ${preset.depth}"
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 88.dp)
-                // Mode-aware glass card: frostedGlassSurface in SOFT_FROSTED mode,
-                // stable liquidGlassSurface otherwise — no per-card AGSL lens pass
-                // while the LazyColumn scrolls.
-                .then(glassSurface(RoundedCornerShape(16.dp))),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = preset.name,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        modifier = Modifier.padding(top = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = positionLabel,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.65f),
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "~$estTokens tokens",
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.65f),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = snippet,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                DomChatGlassSwitch(
-                    checked = isEnabled,
-                    onCheckedChange = { enabled ->
-                        togglePreset(preset.id, enabled)
-                        toaster.show(
-                            message = if (enabled) "Enabled: ${preset.name}" else "Disabled: ${preset.name}",
-                            type = ToastType.Info,
-                        )
-                    },
-                )
             }
-        }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
 
-    // Preset delete confirmation dialog (glassy black, destructive)
-    DomChatDestructiveConfirmDialog(
-        visible = presetToDelete != null,
-        title = "Delete ${presetToDelete?.name}?",
-        consequence = "This preset will be permanently removed from your presets list.",
-        confirmLabel = "Delete",
-        cancelLabel = "Cancel",
-        onConfirm = { presetToDelete?.let { deletePreset(it.id) }; presetToDelete = null },
-        onDismiss = { presetToDelete = null }
-    )
+@Composable
+private fun PopoverPresetCard(
+    name: String,
+    subtitle: String,
+    showStBadge: Boolean,
+    isActive: Boolean,
+    isFrosted: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .chatPopoverGlass(shape = shape, isFrosted = isFrosted, highlighted = isActive),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = name,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (showStBadge) {
+                        PopoverGlassBadge("ST", isFrosted = isFrosted)
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            val btnShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .chatPopoverGlass(shape = btnShape, isFrosted = isFrosted, highlighted = isActive)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isActive) "Active" else "Use",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
 }
+
+@Composable
+private fun PopoverPromptToggleRow(
+    block: PresetPromptBlock,
+    isFrosted: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val isCoreHistory = block.identifier == StandardPresetMarkers.CHAT_HISTORY
+    val shape = RoundedCornerShape(16.dp)
+    val subtitle = remember(block.identifier, block.marker, block.injectionPosition, block.injectionDepth, block.content) {
+        when {
+            block.marker -> StandardPresetMarkers.subtitleForMarker(block.identifier)
+            block.injectionPosition == PresetBlockPosition.IN_CHAT_DEPTH -> "In-Chat @ Depth ${block.injectionDepth}"
+            else -> block.content.replace('\n', ' ').trim().ifBlank { "Custom prompt block" }
+        }
+    }
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .chatPopoverGlass(shape = shape, isFrosted = isFrosted),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                PopoverGlassBadge(presetBlockTagLabel(block), isFrosted = isFrosted)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = block.name,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (block.enabled) Color.White else Color.White.copy(alpha = 0.5f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = Color.White.copy(alpha = 0.54f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            if (isCoreHistory) {
+                PopoverGlassBadge("Core", isFrosted = isFrosted)
+            } else {
+                DomChatGlassSwitch(
+                    checked = block.enabled,
+                    onCheckedChange = onToggle,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PopoverRegexToggleRow(
+    title: String,
+    badge: String,
+    subtitle: String,
+    checked: Boolean,
+    isFrosted: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .chatPopoverGlass(shape = shape, isFrosted = isFrosted),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                PopoverGlassBadge(badge, isFrosted = isFrosted)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (checked) Color.White else Color.White.copy(alpha = 0.5f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = Color.White.copy(alpha = 0.54f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            DomChatGlassSwitch(
+                checked = checked,
+                onCheckedChange = onToggle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PopoverGlassBadge(
+    text: String,
+    isFrosted: Boolean,
+) {
+    val badgeShape = RoundedCornerShape(6.dp)
+    Surface(
+        shape = badgeShape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        modifier = Modifier.chatPopoverGlass(
+            shape = badgeShape,
+            isFrosted = isFrosted,
+            highlighted = false,
+        ),
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun PresetMiniTag(text: String) {
+    val shape = RoundedCornerShape(6.dp)
+    Surface(
+        shape = shape,
+        color = Color(0xFF000000),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+        tonalElevation = 0.dp,
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+internal fun presetBlockTagLabel(block: PresetPromptBlock): String = when {
+    block.marker -> when (block.identifier) {
+        StandardPresetMarkers.WORLD_INFO_BEFORE, StandardPresetMarkers.WORLD_INFO_AFTER -> "WI"
+        StandardPresetMarkers.CHAT_HISTORY -> "CHAT"
+        else -> "MARKER"
+    }
+    block.injectionPosition == PresetBlockPosition.IN_CHAT_DEPTH -> "@${block.injectionDepth}"
+    block.identifier == StandardPresetMarkers.JAILBREAK -> "POST"
+    block.role == PresetBlockRole.USER -> "USR"
+    block.role == PresetBlockRole.ASSISTANT -> "AST"
+    else -> "SYS"
+}
+
+internal fun formatPresetCompactMeta(preset: ChatPreset): String {
+    val parts = mutableListOf<String>()
+    if (preset.samplers.enabled) {
+        preset.samplers.temperature?.let {
+            parts += "T ${String.format(Locale.US, "%.2f", it)}"
+        }
+        preset.samplers.topP?.let {
+            parts += "TopP ${String.format(Locale.US, "%.2f", it)}"
+        }
+    }
+    val customCount = preset.prompts.count { !it.marker && it.content.isNotBlank() }
+    val enabledCount = preset.prompts.count { it.enabled && !it.marker && it.content.isNotBlank() }
+    parts += if (customCount > 0) "$enabledCount/$customCount prompts" else "${preset.prompts.size} slots"
+    if (preset.regexes.isNotEmpty()) {
+        parts += "${preset.regexes.size} regex"
+    }
+    return parts.joinToString(" · ")
 }

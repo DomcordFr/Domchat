@@ -31,7 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +63,7 @@ fun OneUITopAppBar(
     title: String,
     scrollBehavior: TopAppBarScrollBehavior,
     modifier: Modifier = Modifier,
+    showBottomFade: Boolean = true,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -74,9 +75,9 @@ fun OneUITopAppBar(
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarHeight = 56.dp
     
-    // Total expanded height is 30% of screen, INCLUDING status bar
-    val expandedHeight = screenHeight * 0.30f
+    // Total expanded height is 30% of screen, clamped to at least collapsedHeight for compact floating windows
     val collapsedHeight = statusBarHeight + navBarHeight
+    val expandedHeight = maxOf(screenHeight * 0.30f, collapsedHeight)
     
     // The area available for the large title (below status bar + nav bar)
     val titleAreaHeight = expandedHeight - collapsedHeight
@@ -201,36 +202,47 @@ fun OneUITopAppBar(
             }
         }
 
-        // Bottom fading gradient overlay: seamless smooth transition into content with subtle blur
-        val gradientAlpha = if (collapseProgress > 0.02f) {
-            ((collapseProgress - 0.02f) / 0.35f).coerceIn(0f, 1f)
-        } else {
-            0.15f
-        }
-        val fadeHeight = 64.dp
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .offset(y = fadeHeight)
-                .height(fadeHeight)
-                .domChatBlurEffect(
-                    containerColor = Color.Transparent,
-                    blurRadius = 12.dp
-                )
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF000000).copy(alpha = gradientAlpha),
-                            Color(0xFF000000).copy(alpha = gradientAlpha * 0.85f),
-                            Color(0xFF000000).copy(alpha = gradientAlpha * 0.60f),
-                            Color(0xFF000000).copy(alpha = gradientAlpha * 0.35f),
-                            Color(0xFF000000).copy(alpha = gradientAlpha * 0.12f),
-                            Color.Transparent
+        // Bottom fading gradient overlay: zero-layout-height measurement so it never inflates
+        // the header box (fixing the gap in floating window mode where collapsedHeight < fadeHeight)
+        if (showBottomFade) {
+            val gradientAlpha = if (collapseProgress > 0.02f) {
+                ((collapseProgress - 0.02f) / 0.35f).coerceIn(0f, 1f)
+            } else {
+                0.15f
+            }
+            val fadeHeight = 64.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .layout { measurable, constraints ->
+                        val hPx = fadeHeight.roundToPx()
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = hPx, maxHeight = hPx)
+                        )
+                        layout(placeable.width, 0) {
+                            // Overlap header bottom by 1dp so sub-pixel rounding never opens a seam
+                            placeable.placeRelative(0, -1.dp.roundToPx())
+                        }
+                    }
+                    .domChatBlurEffect(
+                        containerColor = Color.Transparent,
+                        blurRadius = 5.dp
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF000000).copy(alpha = gradientAlpha),
+                                Color(0xFF000000).copy(alpha = gradientAlpha * 0.85f),
+                                Color(0xFF000000).copy(alpha = gradientAlpha * 0.60f),
+                                Color(0xFF000000).copy(alpha = gradientAlpha * 0.35f),
+                                Color(0xFF000000).copy(alpha = gradientAlpha * 0.12f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
     }
 }
 

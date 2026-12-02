@@ -359,15 +359,18 @@ class ClaudeProvider(
                 params.temperature
             )
             if (params.topP != null) put("top_p", params.topP)
+            if (params.topK != null && params.topK > 0) put("top_k", params.topK)
 
             put("stream", stream)
 
-            // system prompt
-            val systemMessage = messages.firstOrNull { it.role == MessageRole.SYSTEM }
-            if (systemMessage != null) {
-                val systemTextParts = systemMessage.parts.filterIsInstance<UIMessagePart.Text>()
+            // system prompt: merge all leading SYSTEM messages so preset blocks are never dropped
+            val leadingSystemMessages = messages.takeWhile { it.role == MessageRole.SYSTEM }
+            val systemTextParts = leadingSystemMessages
+                .flatMap { it.parts.filterIsInstance<UIMessagePart.Text>() }
+                .filter { it.text.isNotBlank() }
+            if (systemTextParts.isNotEmpty()) {
                 val cacheableSystemPartIndex = if (promptCacheBreakpoints.cacheSystem) {
-                    systemTextParts.indexOfLast { it.text.isNotBlank() }
+                    systemTextParts.lastIndex
                 } else {
                     -1
                 }
@@ -416,7 +419,10 @@ class ClaudeProvider(
     }
 
     private fun buildMessages(messages: List<UIMessage>, cacheMessageIds: Set<Uuid>) = buildJsonArray {
-        val uploadable = messages.filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
+        val nonLeadingMessages = messages.dropWhile { it.role == MessageRole.SYSTEM }
+        val uploadable = nonLeadingMessages
+            .filter { it.isValidToUpload() }
+            .map { msg -> if (msg.role == MessageRole.SYSTEM) msg.copy(role = MessageRole.USER) else msg }
         var i = 0
         while (i < uploadable.size) {
             val message = uploadable[i]

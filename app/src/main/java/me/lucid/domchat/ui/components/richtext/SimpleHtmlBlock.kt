@@ -1,6 +1,8 @@
 package me.lucid.domchat.ui.components.richtext
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +55,8 @@ import me.lucid.common.html.SimpleHtmlElement
 import me.lucid.common.html.SimpleHtmlNode
 import me.lucid.common.html.SimpleHtmlText
 import me.lucid.domchat.ui.components.table.DataTable
+import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.utils.BidiDirection
 import me.lucid.domchat.utils.appLocale
 import me.lucid.domchat.utils.resolveBidiDirection
@@ -75,6 +85,16 @@ fun SimpleHtmlBlock(
     html: String,
     modifier: Modifier = Modifier
 ) {
+    // Pure <style> blocks inject CSS rules only; never dump raw CSS text visually
+    if (RichHtmlDetector.isStyleOnlyBlock(html)) {
+        return
+    }
+    // Rich CSS / SVG / styled HUD cards (e.g. Vexa, Sola V5, FF 5.6) render in sandboxed auto-sizing WebView
+    if (RichHtmlDetector.isRichStyledHtmlBlock(html)) {
+        RichHtmlCard(html = html, modifier = modifier)
+        return
+    }
+
     val htmlParser = LocalSimpleHtmlParser.current
     val document = remember(html, htmlParser) {
         htmlParser.parse(html)
@@ -196,6 +216,10 @@ private fun RenderNode(
                             )
                         }
                     }
+                }
+
+                "style", "script" -> {
+                    // Never render raw stylesheet or script contents as visible chat text
                 }
 
                 "ul", "ol" -> {
@@ -371,47 +395,51 @@ private fun RenderDetails(
     }
     val summaryText = summaryElement?.text ?: "Details"
     val summaryDirection = rememberElementDirection(summaryText)
+    val cardShape = RoundedCornerShape(14.dp)
 
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        // Summary (clickable header)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .liquidGlassSurface(
+                shape = cardShape,
+                borderWidth = 0.5.dp,
+                specularBrush = if (isExpanded) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+                fillColor = Color.Transparent,
+            )
+            .clip(cardShape)
+    ) {
+        // Summary (clickable glassy header)
         CompositionLocalProvider(LocalLayoutDirection provides summaryDirection.toLayoutDirection()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { isExpanded = !isExpanded }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val indicator: @Composable () -> Unit = {
-                    Text(
-                        text = if (isExpanded) "▼ " else "▶ ",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            color = LocalContentColor.current
-                        )
-                    )
-                }
                 val summaryAnnotatedString = if (summaryElement != null) {
                     buildAnnotatedStringFromElement(summaryElement, onLinkClick)
                 } else {
                     AnnotatedString(summaryText)
                 }
-                val summaryContent: @Composable () -> Unit = {
-                    Text(
-                        text = summaryAnnotatedString,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            color = LocalContentColor.current,
-                            fontWeight = FontWeight.Medium,
-                            textDirection = summaryDirection.toComposeTextDirection()
-                        )
-                    )
-                }
-                if (summaryDirection == BidiDirection.Rtl) {
-                    summaryContent()
-                    indicator()
-                } else {
-                    indicator()
-                    summaryContent()
-                }
+                Text(
+                    text = summaryAnnotatedString,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = LocalContentColor.current,
+                        fontWeight = FontWeight.SemiBold,
+                        textDirection = summaryDirection.toComposeTextDirection()
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = LocalContentColor.current.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
 
@@ -421,8 +449,15 @@ private fun RenderDetails(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, top = 4.dp)
+                        .padding(horizontal = 13.dp)
+                        .padding(bottom = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.08f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                     detailsElement.childElements().forEach { child ->
                         if (child.tagName != "summary") {
                             RenderNode(child, onLinkClick)

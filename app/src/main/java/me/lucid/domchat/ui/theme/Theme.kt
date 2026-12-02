@@ -10,14 +10,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 import kotlinx.serialization.Serializable
@@ -30,6 +34,7 @@ private val ExtendDarkColors = darkExtendColors()
 val LocalExtendColors = compositionLocalOf { ExtendLightColors }
 
 val LocalDarkMode = compositionLocalOf { false }
+val LocalCodeFontFamily = compositionLocalOf<FontFamily> { GeistMonoFontFamily }
 
 @Serializable
 enum class ColorMode {
@@ -42,7 +47,18 @@ enum class ColorMode {
 fun DomchatTheme(
     content: @Composable () -> Unit
 ) {
-    val settings by rememberUserSettingsState()
+    val settingsStore: me.lucid.domchat.data.datastore.SettingsStore = org.koin.compose.koinInject()
+    val initialThemeSlice = remember(settingsStore) {
+        val s = settingsStore.settingsFlow.value
+        s.dynamicColor to s.themeId
+    }
+    val themeSliceFlow = remember(settingsStore) {
+        settingsStore.settingsFlow
+            .map { it.dynamicColor to it.themeId }
+            .distinctUntilChanged()
+    }
+    val themeSlice by themeSliceFlow.collectAsState(initial = initialThemeSlice)
+    val (dynamicColor, themeId) = themeSlice
 
     val colorMode by rememberColorMode()
     val darkTheme = when (colorMode) {
@@ -53,12 +69,12 @@ fun DomchatTheme(
 
 
     val colorScheme = when {
-        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> findPresetTheme(settings.themeId).getColorScheme(dark = true)
-        else -> findPresetTheme(settings.themeId).getColorScheme(dark = false)
+        darkTheme -> findPresetTheme(themeId).getColorScheme(dark = true)
+        else -> findPresetTheme(themeId).getColorScheme(dark = false)
     }
     val colorSchemeConverted = remember(darkTheme, colorScheme) {
         colorScheme.withDomChatAmoledSurface(darkTheme)
@@ -83,15 +99,17 @@ fun DomchatTheme(
         }
     }
 
+    // Create typography and code font from font settings
+    val fontSettings = me.lucid.domchat.ui.hooks.rememberFontSettings()
+    val typography = rememberTypographyFromFontSettings(fontSettings)
+    val codeFontFamily = rememberCodeFontFamily(fontSettings)
+
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Ltr,
         LocalDarkMode provides darkTheme,
-        LocalExtendColors provides extendColors
+        LocalExtendColors provides extendColors,
+        LocalCodeFontFamily provides codeFontFamily,
     ) {
-        // Create typography from font settings
-        val fontSettings = me.lucid.domchat.ui.hooks.rememberFontSettings()
-        val typography = rememberTypographyFromFontSettings(fontSettings)
-        
         MaterialTheme(
             colorScheme = colorSchemeConverted,
             typography = typography,

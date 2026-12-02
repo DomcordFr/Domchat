@@ -1,5 +1,7 @@
 package me.lucid.domchat.ui.pages.setting
 
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
+
 import me.lucid.domchat.ui.theme.LocalDarkMode
 import me.lucid.domchat.ui.theme.appSegmentedButtonColors
 import me.lucid.domchat.ui.theme.appFieldColors
@@ -221,7 +223,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.font.FontWeight
 import me.lucid.domchat.ui.components.chat.DomChatSheetDragHandle
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 
@@ -447,15 +448,12 @@ private fun iconFileExtension(context: android.content.Context, uri: android.net
 }
 
 private object ApiModelListCache {
-    private val lock = Any()
-    private val modelsByProvider = mutableMapOf<String, List<Model>>()
+    private val cache = android.util.LruCache<String, List<Model>>(16)
 
-    fun get(key: String): List<Model>? = synchronized(lock) {
-        modelsByProvider[key]
-    }
+    fun get(key: String): List<Model>? = cache.get(key)
 
-    fun put(key: String, models: List<Model>) = synchronized(lock) {
-        modelsByProvider[key] = models
+    fun put(key: String, models: List<Model>) {
+        cache.put(key, models)
     }
 }
 
@@ -787,12 +785,14 @@ private fun SettingProviderConfigPage(
     var internalProvider by remember(provider) { mutableStateOf(provider) }
     val scope = rememberCoroutineScope()
 
+    val providerBasicScroll = rememberScrollState()
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .settingsEdgeBlur(scrollState = providerBasicScroll, topInsetDp = contentPadding.calculateTopPadding())
+                .verticalScroll(providerBasicScroll)
                 .padding(contentPadding)
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 80.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -922,20 +922,11 @@ private fun SettingProviderConfigPage(
             }
         }
         
-        // Bottom fade gradient
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000)
-                        )
-                    )
-                )
+        // Bottom 5dp optical blur fade chin
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
     }
 }
@@ -1005,15 +996,42 @@ private fun ConnectionTesterButton(
                     }
                     when (testState) {
                         is UiState.Loading -> {
-                            LinearWavyProgressIndicator()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            ) {
+                                me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "Testing endpoint...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                )
+                            }
                         }
 
                         is UiState.Success -> {
-                            Text(
-                                text = stringResource(R.string.setting_provider_page_test_success),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.extendColors.green6
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            ) {
+                                me.lucid.domchat.ui.motion.AnimatedCheckmarkPath(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.extendColors.green6,
+                                    strokeWidth = 2.2.dp,
+                                    durationMs = 300,
+                                )
+                                Text(
+                                    text = stringResource(R.string.setting_provider_page_test_success),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.extendColors.green6
+                                )
+                            }
                         }
 
                         is UiState.Error -> {
@@ -1177,6 +1195,7 @@ private fun ModelList(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding())
                 .floatingToolbarVerticalNestedScroll(
                     expanded = expanded,
                     onExpand = { expanded = true },
@@ -1366,20 +1385,11 @@ private fun ModelList(
                 }
             }
         }
-        // Bottom fade gradient
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000)
-                        )
-                    )
-                )
+        // Bottom 5dp optical blur fade chin
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
         
         // Stacked FABs for adding models

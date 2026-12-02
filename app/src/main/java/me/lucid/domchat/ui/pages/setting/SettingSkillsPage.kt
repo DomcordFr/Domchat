@@ -100,6 +100,7 @@ import me.lucid.domchat.data.model.InjectionPosition
 import me.lucid.domchat.data.model.Skill
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.ui.AutoSaveIndicator
 import me.lucid.domchat.ui.components.ui.FormItem
 import me.lucid.domchat.ui.components.ui.DebouncedTextField
@@ -358,6 +359,7 @@ fun SkillsPageContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = listState, topInsetDp = contentPadding.calculateTopPadding())
                 .consumeWindowInsets(contentPadding),
             state = listState,
             contentPadding = contentPadding + PaddingValues(16.dp) + PaddingValues(bottom = 45.dp),
@@ -523,19 +525,10 @@ fun SkillsPageContent(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000)
-                        )
-                    )
-                )
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
     }
 }
@@ -909,6 +902,7 @@ fun SkillEditorSheet(
                         },
                         stateKey = "skill_desc_${skill?.id ?: "new"}",
                         modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         placeholder = stringResource(R.string.skills_page_description_placeholder),
                         minLines = 2,
                         maxLines = 4,
@@ -942,6 +936,7 @@ fun SkillEditorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp),
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         placeholder = stringResource(R.string.skills_page_instructions_placeholder),
                         onPendingChange = { instructionsPending = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(

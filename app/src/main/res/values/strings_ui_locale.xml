@@ -305,8 +305,8 @@
     <string name="setting_fonts_header_preview">Header Preview</string>
     <string name="setting_fonts_content_preview">This is a preview of the content font. It shows how body text will appear in messages and other content areas.</string>
     <string name="setting_fonts_code_preview">fun main() {\n    println(\"Hello, World!\")\n}</string>
-    <string name="setting_fonts_source_default">Domchat Default</string>
-    <string name="setting_fonts_source_code">Domchat Code</string>
+    <string name="setting_fonts_source_default">Geist Serif</string>
+    <string name="setting_fonts_source_code">Geist Mono</string>
     <string name="setting_fonts_source_custom_fallback">Custom Font</string>
 
     <!-- Settings page -->

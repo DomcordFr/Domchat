@@ -47,6 +47,12 @@ class AssistantVM(
         }
     }
 
+    fun updateSettings(transform: (Settings) -> Settings) {
+        viewModelScope.launch {
+            settingsStore.update(transform)
+        }
+    }
+
     fun updateAssistant(assistant: Assistant) {
         viewModelScope.launch {
             try {
@@ -61,42 +67,53 @@ class AssistantVM(
         }
     }
 
+    private fun prepareUniqueAssistant(assistant: Assistant, usedIds: MutableSet<Uuid>): Assistant {
+        val newAssistant = if (assistant.name.isBlank()) {
+            assistant.copy(
+                name = "Generical",
+                avatar = Avatar.Resource(me.lucid.domchat.R.drawable.default_generical_pfp),
+                enableTimeAwareness = false,
+                systemPrompt = """
+                    You are the best generic assistant, called {{char}}. {{char}} is a really nice guy. He doesn't use emojis though. Use the search tool when looking for factual info. You can have opinions if the user asks you for one. 
+
+                    **Context:
+                    - You are currently chatting to {{user}}
+                    - You are running on {{model_name}}
+                    - Date: {{cur_date}}
+
+                    **Additional info:
+                    - The UI supports LaTeX rendering
+                    - The user is chatting to you trough an app called DomChat
+                    - You are an AI/LLM and shouldn't hide this fact
+                """.trimIndent()
+            )
+        } else {
+            assistant
+        }
+        val seededAssistant = newAssistant.copy(
+            maxSearchResultsRetained = newAssistant.maxSearchResultsRetained ?: 10
+        )
+        val uniqueAssistant = if (seededAssistant.id in usedIds) {
+            seededAssistant.copy(id = Uuid.random())
+        } else {
+            seededAssistant
+        }
+        usedIds.add(uniqueAssistant.id)
+        return uniqueAssistant
+    }
+
     suspend fun addAssistant(assistant: Assistant) {
+        addAssistants(listOf(assistant))
+    }
+
+    suspend fun addAssistants(assistants: List<Assistant>) {
+        if (assistants.isEmpty()) return
         try {
             settingsStore.update { current ->
-                val newAssistant = if (assistant.name.isBlank()) {
-                    assistant.copy(
-                        name = "Generical",
-                        avatar = Avatar.Resource(me.lucid.domchat.R.drawable.default_generical_pfp),
-                        enableTimeAwareness = false,
-                        systemPrompt = """
-                            You are the best generic assistant, called {{char}}. {{char}} is a really nice guy. He doesn't use emojis though. Use the search tool when looking for factual info. You can have opinions if the user asks you for one. 
-
-                            **Context:
-                            - You are currently chatting to {{user}}
-                            - You are running on {{model_name}}
-                            - Date: {{cur_date}}
-
-                            **Additional info:
-                            - The UI supports LaTeX rendering
-                            - The user is chatting to you trough an app called DomChat
-                            - You are an AI/LLM and shouldn't hide this fact
-                        """.trimIndent()
-                        )
-                } else {
-                    assistant
-                }
-                val seededAssistant = newAssistant.copy(
-                    maxSearchResultsRetained = newAssistant.maxSearchResultsRetained ?: 10
-                )
-                val existingIds = current.assistants.map { it.id }.toSet()
-                val uniqueAssistant = if (seededAssistant.id in existingIds) {
-                    seededAssistant.copy(id = Uuid.random())
-                } else {
-                    seededAssistant
-                }
+                val usedIds = current.assistants.mapTo(mutableSetOf()) { it.id }
+                val prepared = assistants.map { prepareUniqueAssistant(it, usedIds) }
                 current.copy(
-                    assistants = current.assistants.plus(uniqueAssistant).distinctBy { it.id }
+                    assistants = (current.assistants + prepared).distinctBy { it.id }
                 )
             }
         } catch (e: Exception) {

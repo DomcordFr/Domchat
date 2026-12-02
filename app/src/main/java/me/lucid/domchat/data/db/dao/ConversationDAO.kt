@@ -90,8 +90,8 @@ interface ConversationDAO {
     @Query("UPDATE conversationentity SET assistant_message_count = :count WHERE id = :id")
     suspend fun updateAssistantMessageCount(id: String, count: Int)
 
-    @Query("SELECT id, nodes, assistant_message_count as assistantMessageCount FROM conversationentity")
-    suspend fun getAllNodesForCountBackfill(): List<ConversationCountRow>
+    @Query("SELECT id, nodes, assistant_message_count as assistantMessageCount FROM conversationentity ORDER BY update_at DESC LIMIT :limit OFFSET :offset")
+    suspend fun getNodesForCountBackfillBatch(limit: Int, offset: Int): List<ConversationCountRow>
 
     // Stats queries for MenuVM optimization
     @Query("SELECT COUNT(*) FROM conversationentity")

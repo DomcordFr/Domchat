@@ -133,9 +133,22 @@ fun AssistantBackground(
                     null
                 }
 
+                val bgContext = androidx.compose.ui.platform.LocalContext.current
+                val bgMetrics = bgContext.resources.displayMetrics
+                val sharedWallpaperRequest = remember(bgContext, bgUrl, bgMetrics.widthPixels, bgMetrics.heightPixels) {
+                    coil3.request.ImageRequest.Builder(bgContext)
+                        .data(bgUrl)
+                        .size(
+                            bgMetrics.widthPixels.coerceIn(720, 1440),
+                            bgMetrics.heightPixels.coerceIn(1280, 2880),
+                        )
+                        .precision(coil3.size.Precision.INEXACT)
+                        .build()
+                }
+
                 // Base Wallpaper Image
                 AsyncImage(
-                    model = bgUrl,
+                    model = sharedWallpaperRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = BiasAlignment(horizontalBias = 0f, verticalBias = -0.4f),
@@ -171,7 +184,7 @@ fun AssistantBackground(
                         )
                     }
                     AsyncImage(
-                        model = bgUrl,
+                        model = sharedWallpaperRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         alignment = BiasAlignment(horizontalBias = 0f, verticalBias = -0.4f),
@@ -198,18 +211,19 @@ fun AssistantBackground(
                         .background(scrimColor)
                 )
 
+                val edgeFadeBrush = remember(edgeFadeColor) {
+                    Brush.verticalGradient(
+                        0f to edgeFadeColor.copy(alpha = 0.55f),
+                        0.18f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1f to edgeFadeColor.copy(alpha = 0.65f),
+                    )
+                }
                 // Gradient Edge Fades for Top/Bottom Navigation Text Contrast
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to edgeFadeColor.copy(alpha = 0.55f),
-                                0.18f to Color.Transparent,
-                                0.72f to Color.Transparent,
-                                1f to edgeFadeColor.copy(alpha = 0.65f),
-                            )
-                        )
+                        .background(edgeFadeBrush)
                 )
             }
         } else {

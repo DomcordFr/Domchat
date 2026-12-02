@@ -273,6 +273,7 @@ import me.lucid.domchat.ui.modifier.domChatSoftEdgeBorder
 import me.lucid.domchat.ui.modifier.blurredContainerColor
 import me.lucid.domchat.ui.modifier.domChatIconPillContainerColor
 import me.lucid.domchat.ui.modifier.domChatBlurSource
+import me.lucid.domchat.ui.modifier.progressiveEdgeBlur
 import me.lucid.domchat.ui.theme.AppShapes
 import me.lucid.domchat.ui.theme.AppSize
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
@@ -281,7 +282,6 @@ import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.motion.LocalMotionPolicy
 import me.lucid.domchat.ui.motion.EntranceDirection
 import me.lucid.domchat.ui.motion.entrance
-import androidx.compose.ui.draw.clip
 
 internal fun hasConversationMessages(conversation: Conversation): Boolean {
     return conversation.messageNodes.isNotEmpty()
@@ -332,122 +332,6 @@ internal fun completedGenerationIdsAfterDone(
     } else {
         currentCompleted + finishedConversationId
     }
-}
-
-private const val PROGRESSIVE_EDGE_BLUR_AGSL = """
-    uniform shader content;
-    uniform float2 direction;
-    uniform float maxRadius;
-    uniform float topHeight;
-    uniform float bottomHeight;
-    uniform float height;
-    uniform float width;
-
-    half4 main(float2 coord) {
-        float t = 0.0;
-        if (topHeight > 0.5 && coord.y < topHeight) {
-            float u = clamp(1.0 - coord.y / topHeight, 0.0, 1.0);
-            t = max(t, u * u * (3.0 - 2.0 * u));
-        }
-        if (bottomHeight > 0.5 && coord.y > height - bottomHeight) {
-            float u = clamp((coord.y - (height - bottomHeight)) / bottomHeight, 0.0, 1.0);
-            t = max(t, u * u * (3.0 - 2.0 * u));
-        }
-        float radius = maxRadius * t;
-        if (radius < 0.35) {
-            return content.eval(coord);
-        }
-
-        float stepPx = radius / 8.0;
-        float2 minC = float2(0.5, 0.5);
-        float2 maxC = float2(max(width - 0.5, 0.5), max(height - 0.5, 0.5));
-
-        half4 acc = content.eval(coord) * 0.12564;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 1.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 1.0), minC, maxC))) * 0.11964;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 2.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 2.0), minC, maxC))) * 0.10334;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 3.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 3.0), minC, maxC))) * 0.08096;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 4.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 4.0), minC, maxC))) * 0.05752;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 5.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 5.0), minC, maxC))) * 0.03706;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 6.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 6.0), minC, maxC))) * 0.02166;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 7.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 7.0), minC, maxC))) * 0.01148;
-        acc += (content.eval(clamp(coord + direction * (stepPx * 8.0), minC, maxC)) +
-                content.eval(clamp(coord - direction * (stepPx * 8.0), minC, maxC))) * 0.00552;
-        return acc;
-    }
-"""
-
-/**
- * Direct 2-pass separable AGSL progressive edge blur (Android 13+ / API 33+).
- * Scales the actual Gaussian blur radius smoothly from maxRadius at the top/bottom
- * screen edges down to 0px into the chat area, with an instant 1-fetch pass-through
- * in the middle of the screen. Zero alpha fade-out, zero Offscreen/DstIn artifacts,
- * and zero backdrop self-sampling.
- */
-@Composable
-private fun Modifier.progressiveEdgeBlur(
-    blurDp: Float,
-    topHeightDp: Dp,
-    bottomHeightDp: Dp,
-): Modifier {
-    if (blurDp <= 0.1f || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-        return this
-    }
-    if (topHeightDp <= 0.dp && bottomHeightDp <= 0.dp) return this
-
-    val density = LocalDensity.current
-    val maxRadiusPx = with(density) { blurDp.coerceIn(0f, 60f).dp.toPx() * 1.4f }
-    val topPx = with(density) { topHeightDp.coerceAtLeast(0.dp).toPx() }
-    val bottomPx = with(density) { bottomHeightDp.coerceAtLeast(0.dp).toPx() }
-    var containerWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var containerHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-
-    val effect = remember(maxRadiusPx, topPx, bottomPx, containerWidthPx, containerHeightPx) {
-        val w = containerWidthPx.toFloat()
-        val h = containerHeightPx.toFloat()
-        if (w <= 1f || h <= 1f || maxRadiusPx <= 0.5f) {
-            null
-        } else {
-            val horizShader = android.graphics.RuntimeShader(PROGRESSIVE_EDGE_BLUR_AGSL).apply {
-                setFloatUniform("direction", 1f, 0f)
-                setFloatUniform("maxRadius", maxRadiusPx)
-                setFloatUniform("topHeight", topPx)
-                setFloatUniform("bottomHeight", bottomPx)
-                setFloatUniform("height", h)
-                setFloatUniform("width", w)
-            }
-            val vertShader = android.graphics.RuntimeShader(PROGRESSIVE_EDGE_BLUR_AGSL).apply {
-                setFloatUniform("direction", 0f, 1f)
-                setFloatUniform("maxRadius", maxRadiusPx)
-                setFloatUniform("topHeight", topPx)
-                setFloatUniform("bottomHeight", bottomPx)
-                setFloatUniform("height", h)
-                setFloatUniform("width", w)
-            }
-            val horizEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(horizShader, "content")
-            val vertEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(vertShader, "content")
-            android.graphics.RenderEffect.createChainEffect(vertEffect, horizEffect).asComposeRenderEffect()
-        }
-    }
-
-    return this
-        .onSizeChanged { size ->
-            if (size.width != containerWidthPx) {
-                containerWidthPx = size.width
-            }
-            if (size.height != containerHeightPx) {
-                containerHeightPx = size.height
-            }
-        }
-        .graphicsLayer {
-            renderEffect = effect
-        }
 }
 
 @Composable
@@ -1033,11 +917,21 @@ fun ChatPage(
     val messageCount by vm.messageCount.collectAsStateWithLifecycle()
     val conversationInitialized by vm.conversationInitialized.collectAsStateWithLifecycle()
     val conversationAssistant by vm.conversationAssistant.collectAsStateWithLifecycle()
-    val onNewChat = {
-        // Always start a fresh generic chat. Route through the shared helper so the
-        // existing chat destination is updated in place (launchSingleTop) instead of
-        // pushing a raw Screen.Chat route directly.
-        navigateToChatPage(navController)
+    val onNewChat: () -> Unit = {
+        // Start a fresh conversation with the current character so tapping '+'
+        // keeps the user with the character they are chatting with.
+        scope.launch {
+            val targetAssistant = if (conversationAssistant.isDeleted) {
+                settings.getCurrentAssistant()
+            } else {
+                conversationAssistant
+            }
+            val newConversation = vm.createConversationForAssistant(targetAssistant.id)
+            navigateToChatPage(
+                navController = navController,
+                chatId = newConversation.id,
+            )
+        }
     }
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val conversationPersistenceMode by vm.conversationPersistenceMode.collectAsStateWithLifecycle()
@@ -1093,6 +987,22 @@ fun ChatPage(
         if (drawerState.isOpen) {
             softwareKeyboardController?.hide()
         }
+    }
+
+    // Crisp single haptic when opening or closing the side menu (button tap, swipe, backdrop tap, or back press)
+    val drawerHaptics = rememberPremiumHaptics(enabled = settings.displaySetting.enableUIHaptics)
+    LaunchedEffect(drawerState) {
+        var previousTarget = drawerState.targetValue
+        snapshotFlow { drawerState.targetValue }
+            .distinctUntilChanged()
+            .collect { target ->
+                if (previousTarget == DrawerValue.Closed && target == DrawerValue.Open) {
+                    drawerHaptics.perform(HapticPattern.Pop)
+                } else if (previousTarget == DrawerValue.Open && target == DrawerValue.Closed) {
+                    drawerHaptics.perform(HapticPattern.Tick)
+                }
+                previousTarget = target
+            }
     }
 
     val windowSize = currentWindowDpSize()
@@ -1775,11 +1685,21 @@ private fun ChatPageContent(
     var pendingUserRegenerateMessage by remember { mutableStateOf<me.lucid.ai.ui.UIMessage?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<me.lucid.ai.ui.UIMessage?>(null) }
     val haptics = rememberPremiumHaptics(enabled = settings.displaySetting.enableUIHaptics)
-    val onNewChat = {
+    val onNewChat: () -> Unit = {
         if (conversationInitialized) {
-            // Route through the shared helper so the existing chat destination is
-            // updated in place instead of pushing a raw Screen.Chat route.
-            navigateToChatPage(navController)
+            scope.launch {
+                val targetAssistant = if (currentAssistant.isDeleted) {
+                    settings.getCurrentAssistant()
+                } else {
+                    currentAssistant
+                }
+                val newConversation = vm.createConversationForAssistant(targetAssistant.id)
+                navigateToChatPage(
+                    navController = navController,
+                    chatId = newConversation.id,
+                    persistenceMode = if (isTemporaryChat) ChatPersistenceMode.TEMPORARY.routeValue else null,
+                )
+            }
         }
     }
     var showToolbarOverflowMenu by remember { mutableStateOf(false) }
@@ -1830,11 +1750,26 @@ private fun ChatPageContent(
             }
     }
     val showContextSummary = settings.displaySetting.showContextTokenSummary
+    val effectiveChatModel = remember(
+        currentChatModel,
+        conversation.perChatContextBudget,
+        conversation.activeChatPresetId,
+        setting.displaySetting.contextBudgetConfig,
+        setting.displaySetting.activeChatPresetId,
+        setting.displaySetting.chatPresets,
+    ) {
+        currentChatModel?.let { ContextBudgetCalculator.applyConfiguredLimit(it, conversation, setting) }
+    }
+    val configuredContextLimit = effectiveChatModel?.contextCapacityTokens
+        ?: (conversation.perChatContextBudget ?: setting.displaySetting.contextBudgetConfig).maxContextTokens
     val contextMeterUsage by produceState<ContextUsageBreakdown?>(
-        initialValue = requestContextUsage,
+        initialValue = requestContextUsage?.takeIf { configuredContextLimit <= 0 || it.totalTokens <= configuredContextLimit },
+        conversation.id,
+        conversation.messageNodes.size,
         requestContextUsage,
         showContextSummary,
-        currentChatModel?.id,
+        effectiveChatModel?.id,
+        effectiveChatModel?.contextCapacityTokens,
         if (isGenerating) 0L else conversation.updateAt.toEpochMilli(),
         currentAssistant.id,
         debouncedPendingParts,
@@ -1842,6 +1777,10 @@ private fun ChatPageContent(
         assistantMemories,
         activePersistenceMode,
         setting.displaySetting.contextBudgetConfig,
+        conversation.perChatContextBudget,
+        conversation.activeChatPresetId,
+        setting.displaySetting.activeChatPresetId,
+        setting.displaySetting.chatPresets,
     ) {
         if (!showContextSummary) {
             value = null
@@ -1852,7 +1791,7 @@ private fun ChatPageContent(
         }
         withContext(Dispatchers.Default) {
             value = ContextBudgetCalculator.calculate(
-                model = currentChatModel,
+                model = effectiveChatModel,
                 conversation = conversation,
                 assistant = currentAssistant,
                 settings = setting,
@@ -1998,7 +1937,8 @@ private fun ChatPageContent(
         // Overlay floaters sample the chat content once it is opaque and ready;
         // everything else (bubbles, chat list, new-chat content) samples wallpaper.
         // `chatListReady` and `contentBackdrop.hasRecording` are reactive Compose state.
-        val isScrollingWhileStreaming = isGenerating && chatListState.isScrollInProgress
+        var isStreamingAutoScrolling by remember { mutableStateOf(false) }
+        val isScrollingWhileStreaming = isGenerating && chatListState.isScrollInProgress && !isStreamingAutoScrolling
         val overlayBackdrop = if (emptyChat || !chatListReady || !contentBackdrop.hasRecording || isScrollingWhileStreaming) {
             wallpaperBackdrop
         } else {
@@ -2222,8 +2162,14 @@ private fun ChatPageContent(
                         } else {
                             conversationSnapshots[targetConversationId] ?: Conversation.ofId(targetConversationId)
                         }
-                        val frameConversation = if (isGenerating && frameListState.isScrollInProgress && targetConversationId == conversation.id) {
-                            frozenDuringScrollHolder.snapshot ?: liveFrameConversation.also { frozenDuringScrollHolder.snapshot = it }
+                        val existingFrozen = frozenDuringScrollHolder.snapshot
+                        val canFreezeDuringScroll = isGenerating &&
+                            frameListState.isScrollInProgress &&
+                            !isStreamingAutoScrolling &&
+                            targetConversationId == conversation.id &&
+                            (existingFrozen == null || existingFrozen.messageNodes.size == liveFrameConversation.messageNodes.size)
+                        val frameConversation = if (canFreezeDuringScroll) {
+                            existingFrozen ?: liveFrameConversation.also { frozenDuringScrollHolder.snapshot = it }
                         } else {
                             frozenDuringScrollHolder.snapshot = null
                             liveFrameConversation
@@ -2412,6 +2358,7 @@ private fun ChatPageContent(
                                                 onDeleteSwipe = onDeleteSwipeCallback,
                                                 onUpdateMessage = onUpdateMessage,
                                                 onAssistantTurnActiveChanged = onAssistantTurnActiveChangedCallback,
+                                                onStreamingAutoScrollingChanged = { isStreamingAutoScrolling = it },
                                                 onForkMessage = onForkCallback,
                                                 onAddCustomGreeting = onAddCustomGreetingCallback,
                                             )
@@ -2957,7 +2904,7 @@ private fun ChatPageContent(
                             activity = contextManagementActivity,
                             placement = toolbarPlacement,
                             popupScale = popupScale,
-                            model = currentChatModel,
+                            model = effectiveChatModel,
                             onUpdateModelLimit = { newLimit ->
                                 currentChatModel?.let { model ->
                                     vm.updateModelContextLimit(model.id, newLimit)
@@ -2975,7 +2922,7 @@ private fun ChatPageContent(
                         settings = setting,
                         conversation = conversation,
                         assistant = currentAssistant,
-                        model = currentChatModel,
+                        model = effectiveChatModel,
                         onDismissRequest = { showChatInfoSheet = false }
                     )
                 }
@@ -3241,6 +3188,7 @@ private fun CustomGreetingDialog(
                             ),
                         maxLines = Int.MAX_VALUE,
                         minLines = 6,
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
@@ -4346,6 +4294,15 @@ private fun ChatToolbar(
             onUpdateLorebookIds = { newIds ->
                 val updated = currentAssistant.copy(enabledLorebookIds = newIds)
                 vm.updateConversationAssistant(updated)
+            },
+            enableJanitorHub = settings.displaySetting.enableJanitorHub,
+            onOpenCreator = { creatorName ->
+                if (settings.displaySetting.enableJanitorHub) {
+                    scope.launch {
+                        delay(180)
+                        navController.navigate(Screen.SettingJanitor(initialCreatorName = creatorName))
+                    }
+                }
             }
         )
     }
@@ -4641,7 +4598,7 @@ private fun ContextUsagePopupContent(
     }
     val safeFloor = minSafeFloorTokens.coerceAtMost(maxCapacityTokens)
 
-    val currentLimit = model?.customContextLimitTokens ?: usage.totalTokens
+    val currentLimit = usage.totalTokens
     var draggedTokens by remember(currentLimit, maxCapacityTokens) {
         mutableStateOf(currentLimit.coerceIn(safeFloor, maxCapacityTokens))
     }

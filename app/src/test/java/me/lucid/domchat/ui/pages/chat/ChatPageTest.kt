@@ -287,4 +287,88 @@ class ChatPageTest {
             )
         )
     }
+
+    @Test
+    fun streamingAutoScrollFollowsUntilTurnAnimationFinishes() {
+        assertTrue(
+            shouldAutoScrollOnStreamingUpdate(
+                loading = false,
+                isLastTurnActive = true,
+                followStreamingBottom = true,
+                isUserInteracting = false,
+            )
+        )
+        assertFalse(
+            shouldAutoScrollOnStreamingUpdate(
+                loading = false,
+                isLastTurnActive = false,
+                followStreamingBottom = true,
+                isUserInteracting = false,
+            )
+        )
+        assertFalse(
+            shouldAutoScrollOnStreamingUpdate(
+                loading = true,
+                isLastTurnActive = true,
+                followStreamingBottom = true,
+                isUserInteracting = true,
+            )
+        )
+    }
+
+    @Test
+    fun programmaticOrTinyJitterDoesNotDetachStreamingBottomFollow() {
+        assertFalse(
+            shouldDetachStreamingBottomOnScroll(
+                isScrolling = true,
+                loading = true,
+                isLastTurnActive = true,
+                isAutoScrolling = true,
+                isUserInteracting = false,
+                previousFirstIndex = 2,
+                previousFirstOffset = 100,
+                currentFirstIndex = 2,
+                currentFirstOffset = 40,
+            )
+        )
+        assertFalse(
+            shouldDetachStreamingBottomOnScroll(
+                isScrolling = true,
+                loading = true,
+                isLastTurnActive = true,
+                isAutoScrolling = false,
+                isUserInteracting = false,
+                previousFirstIndex = 2,
+                previousFirstOffset = 100,
+                currentFirstIndex = 2,
+                currentFirstOffset = 88,
+            )
+        )
+        assertTrue(
+            shouldDetachStreamingBottomOnScroll(
+                isScrolling = true,
+                loading = false,
+                isLastTurnActive = true,
+                isAutoScrolling = false,
+                isUserInteracting = true,
+                previousFirstIndex = 2,
+                previousFirstOffset = 100,
+                currentFirstIndex = 2,
+                currentFirstOffset = 92,
+            )
+        )
+        assertTrue(
+            shouldDetachStreamingBottomOnScroll(
+                isScrolling = true,
+                loading = true,
+                isLastTurnActive = true,
+                isAutoScrolling = false,
+                isUserInteracting = false,
+                previousFirstIndex = 2,
+                previousFirstOffset = 100,
+                currentFirstIndex = 1,
+                currentFirstOffset = 500,
+            )
+        )
+    }
 }

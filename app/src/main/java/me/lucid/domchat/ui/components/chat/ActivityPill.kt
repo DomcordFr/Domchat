@@ -398,15 +398,6 @@ internal fun ActivityPillRow(
     key: Any? = null,
     displaySetting: me.lucid.domchat.data.datastore.DisplaySetting? = null,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.4f, stiffness = 400f),
-        label = "pill_scale"
-    )
-    
     // Build activity items for multi-pill state
     val activityItems = remember(state) {
         if (state is ActivityState.CompletedMultiple) buildActivityItemsFromMultiple(state) else emptyList()
@@ -418,11 +409,7 @@ internal fun ActivityPillRow(
     if (wasCompletedInitially) {
         if (state !is ActivityState.Hidden) {
             Row(
-                modifier = modifier
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    },
+                modifier = modifier,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -452,11 +439,7 @@ internal fun ActivityPillRow(
             exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.9f)
         ) {
             Row(
-                modifier = modifier
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    },
+                modifier = modifier,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -585,16 +568,19 @@ private fun AnimatedSinglePill(
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
-    val pillSpecularBorder = if (isTransparentStyle || !isGlassyPill || (!isGlassy && bubbleBlur <= 0f)) null else androidx.compose.foundation.BorderStroke(
-        if (effectiveAlpha <= 0.05f) 0.75.dp else 0.5.dp,
-        androidx.compose.ui.graphics.Brush.verticalGradient(
-            listOf(
-                androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.40f else if (isGlassy) 0.35f else 0.25f),
-                androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.18f else if (isGlassy) 0.12f else 0.06f),
-                androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.08f else 0f)
+    val pillSpecularBorder = remember(isTransparentStyle, isGlassyPill, isGlassy, bubbleBlur, effectiveAlpha) {
+        if (isTransparentStyle || !isGlassyPill || (!isGlassy && bubbleBlur <= 0f)) null
+        else androidx.compose.foundation.BorderStroke(
+            if (effectiveAlpha <= 0.05f) 0.75.dp else 0.5.dp,
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.40f else if (isGlassy) 0.35f else 0.25f),
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.18f else if (isGlassy) 0.12f else 0.06f),
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = if (effectiveAlpha <= 0.05f) 0.08f else 0f)
+                )
             )
         )
-    )
+    }
 
     val targetPillColor = if (isMultipleMinimized || isExpandedTimeline) {
         Color.Transparent
@@ -665,7 +651,6 @@ private fun AnimatedSinglePill(
                         }
                     } else Modifier
                 )
-                .clip(pillShape)
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
             shape = pillShape,
             color = if (isGlassyPill) Color.Transparent else pillColor,
@@ -1225,12 +1210,25 @@ private fun UnifiedReasoningPill(
 @Composable
 private fun ReasoningContent(startTimeMs: Long, title: String? = null, isLive: Boolean) {
     val contentColor = LocalContentColor.current
-    Icon(
-        imageVector = Icons.Rounded.Lightbulb,
-        contentDescription = null,
-        modifier = Modifier.size(18.dp),
-        tint = contentColor.copy(alpha = 0.85f)
-    )
+    Box(
+        modifier = Modifier.size(20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isLive) {
+            me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 1.25.dp,
+                color = contentColor.copy(alpha = 0.72f),
+                durationMs = 1500,
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.Lightbulb,
+            contentDescription = null,
+            modifier = Modifier.size(if (isLive) 13.dp else 18.dp),
+            tint = contentColor.copy(alpha = 0.90f)
+        )
+    }
     val displayTitle = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.activity_timeline_reasoning)
     AnimatedContent(
         targetState = displayTitle,

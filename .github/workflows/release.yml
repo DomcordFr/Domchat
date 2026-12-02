@@ -99,6 +99,12 @@ jobs:
           EOF
           fi
 
+      - name: Read app version
+        id: version
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Gradle Build
         env:
           JAVA_OPTS: "-Xmx5120m -XX:+UseG1GC"
@@ -118,24 +124,42 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: v1.0
-          name: "Domchat v1.0"
+          tag_name: v${{ steps.version.outputs.name }}
+          name: "Domchat v${{ steps.version.outputs.name }}"
           body: |
-            ## Welcome to Domchat v1.0
+            ## Welcome to Domchat v1.1
 
-            Domchat is a native Android AI roleplay app built for immersion, privacy, and actually owning your chats. No ads, no pop-ups, no paywalls, and no accounts.
+            This update brings full SillyTavern preset and script compatibility, richer formatting in chats, creator browsing in JanitorAI Hub, built-in fonts, and a smoother Liquid Glass feel across the whole app.
 
-            ### Highlights
-            - **Built-In JanitorAI Hub**: Browse and import bots directly from JanitorAI straight into your local library, plus full support for SillyTavern Character Card V2 (`.png` and `.json`).
-            - **AMOLED Black & Liquid Glass Design**: Customize wallpapers, glass blur, transparency, and fonts in a smooth native Android interface built for long reading sessions.
-            - **Roleplay Tools Included**: Multiple user personas, keyword-triggered Lorebooks (World Info), swipe-to-regenerate alternate replies, message editing, Context Budget controls, and Character Notes.
-            - **Bring Your Own AI (or Run Offline)**: Connect OpenRouter, Nano-GPT, Featherless, DeepSeek, Claude, OpenAI, or any OpenAI-compatible proxy, or run local on-device models with Google LiteRT.
-            - **Natural Voice (TTS & STT)**: Listen to character replies with Fish Audio, ElevenLabs, OpenAI Audio, or free Android system voices, plus local on-device Speech-to-Text.
-            - **100% Local Ownership**: All chats, characters, personas, and lorebooks stay on your phone with one-tap lossless backup and restore.
+            ### What's New
+
+            #### SillyTavern Presets, Scripts & Rich Formatting
+            - **Chat Presets:** Import and customize SillyTavern-compatible presets with reorderable prompt entries, swipe-to-delete, and sticky category tabs.
+            - **Regex Scripts:** Full support for global and preset regex scripts with rule weights and clean non-global replacements.
+            - **Lorebooks & Cards:** Overhauled Lorebooks (World Info) and SillyTavern card fields, plus batch character import and export haptics.
+            - **Rich HTML/CSS & Macros:** Styled HTML/CSS cards inside chats, cleaner code blocks, a roomy 700dp CSS notes editor, and single-brace `{user}`, `{char}`, and `{bot}` macro support.
+
+            #### JanitorAI Hub & Character Hub
+            - **Creators & Following:** Browse Creators, Following, and full Creator Profile pages directly inside JanitorAI Hub.
+            - **DataCat Creator Links:** Automatically resolves DataCat creator links to clickable profiles, and clearly marks unavailable creators inside the "Created by" badge.
+            - **Smooth Back Navigation:** Returning from a creator profile in Character Hub takes you straight back to Character Hub and remembers your scroll position and selected group.
+            - **JAI Hub Privacy Toggle:** Added a switch in **About Domchat** to completely disable JanitorAI Hub across the app if you prefer zero backend requests.
+            - **Card & Picker Polish:** Token counts on character cards, collapsible group tabs, smooth horizontal tag fades, top-aligned card art, and a taller search fade in the chat Character Picker.
+
+            #### Typography, Liquid Glass & Visual Polish
+            - **Built-In Fonts:** Added 6 built-in fonts (SF Pro, Geist, Google Sans, New York, Geist Serif, Instrument Serif) and 3 mono variants, with Geist Serif and Geist Mono set as defaults.
+            - **Living Liquid Sliders & Context Budget:** Redesigned sliders with live tracking and a floating black glass velocity badge, animated Context Budget presets, and a 128k liquid context graph.
+            - **Liquid Glass & Motion:** 5dp optical edge blur across Settings and pop-overs, silkier back-navigation glides, pure-black glass switches, a liquid wave + emerald burst on Start Chat, and refreshed app icons.
+            - **Stats Heatmap:** Glassy loading animation, black glassy highlight on the selected month badge, and smooth left/right edge fades on the day grid.
+
+            #### Chat & Reliability Fixes
+            - **Always-Visible Delete & Quick Fork:** Added a quick Fork icon and an always-visible Delete button on the left of Fork under both your messages and character replies (deleting only the current swipe when alternates exist).
+            - **Smoother Streaming & Context:** Fixed streaming auto-scroll stalling and fade freezes, enforced your configured context cap during generation, locked older bot message swipes, and stopped empty or reasoning-only aborted replies.
+            - **Everyday Polish:** Clean character names for chat titles, keeping the current character on New Chat, blank homepage on Home, sentence auto-capitalization, reliable message edit saving, and Web fallback on the Updates page if GitHub's API is rate-limited.
 
             ### Which APK Should I Download?
-            - **`Domchat_1.0_stable-arm64-v8a-release.apk`** (Recommended): Best choice for almost all modern Android phones.
-            - **`Domchat_1.0_stable-universal-release.apk`**: Works on all Android architectures if you are unsure.
+            - **`Domchat_${{ steps.version.outputs.name }}_stable-arm64-v8a-release.apk`** (Recommended): Best choice for almost all modern Android phones.
+            - **`Domchat_${{ steps.version.outputs.name }}_stable-universal-release.apk`**: Works on all Android architectures if you are unsure.
 
             ### Links & Community
             - **Discord Server**: [discord.gg/domcord](https://discord.gg/domcord)

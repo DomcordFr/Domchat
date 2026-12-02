@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toJavaLocalDateTime
 import me.lucid.ai.core.MessageRole
@@ -28,6 +29,28 @@ import me.lucid.domchat.data.datastore.getEffectiveDisplaySetting
 import me.lucid.domchat.ui.context.LocalSettings
 import me.lucid.domchat.utils.formatNumber
 import me.lucid.domchat.utils.toLocalString
+
+private fun formatChatBubbleDisplayName(rawName: String): String {
+    val clean = rawName.trim().replace(Regex("\\s+"), " ")
+    if (clean.isEmpty()) return clean
+    val words = clean.split(" ")
+    val truncatedByWords = when {
+        words.size > 3 -> {
+            val three = words.take(3).joinToString(" ")
+            val candidate = if (three.length <= 24) three else words.take(2).joinToString(" ")
+            candidate.trimEnd('|', '-', ':', ',', ';', '/', ' ') + "..."
+        }
+        words.size == 3 && clean.length > 26 -> {
+            words.take(2).joinToString(" ").trimEnd('|', '-', ':', ',', ';', '/', ' ') + "..."
+        }
+        else -> clean
+    }
+    return if (truncatedByWords.length > 28) {
+        truncatedByWords.take(25).trimEnd('|', '-', ':', ',', ';', '/', ' ') + "..."
+    } else {
+        truncatedByWords
+    }
+}
 
 @Composable
 fun ChatMessageUserAvatar(
@@ -56,9 +79,10 @@ fun ChatMessageUserAvatar(
                     maxLines = 1,
                 )
                 Text(
-                    text = nickname.ifEmpty { stringResource(R.string.user_default_name) },
+                    text = formatChatBubbleDisplayName(nickname.ifEmpty { stringResource(R.string.user_default_name) }),
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = LocalContentColor.current.copy(alpha = 0.85f),
                 )
             }
@@ -115,9 +139,10 @@ fun ChatMessageAssistantAvatar(
                         maxLines = 1,
                     )
                     Text(
-                        text = avatarName,
+                        text = formatChatBubbleDisplayName(avatarName),
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -24,7 +24,7 @@
     android:appCategory="productivity"
     android:largeHeap="true"
     android:dataExtractionRules="@xml/data_extraction_rules"
-    android:enableOnBackInvokedCallback="true"
+    android:enableOnBackInvokedCallback="false"
     android:fullBackupContent="@xml/backup_rules"
     android:icon="@mipmap/ic_launcher_domchat"
     android:roundIcon="@mipmap/ic_launcher_domchat_round"

@@ -1,5 +1,7 @@
 package me.lucid.domchat.ui.pages.setting
 
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -404,6 +406,7 @@ private fun TtsVoiceTab(
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding())
                 .floatingToolbarVerticalNestedScroll(
                     expanded = expanded,
                     onExpand = { expanded = true },
@@ -520,19 +523,10 @@ private fun TtsVoiceTab(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000),
-                        )
-                    )
-                )
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
 
         Column(
@@ -987,7 +981,7 @@ private fun ProviderVoicesSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown),
+                    .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 48f, edgeColor = Color(0xFF000000)),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 if (filteredVoices.isEmpty()) {

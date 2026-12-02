@@ -40,6 +40,7 @@ data class Conversation(
     val enabledModeIds: Set<Uuid> = emptySet(), // Per-chat enabled modes
     val enabledLorebookIds: Set<Uuid>? = null, // Null inherits assistant defaults; non-null is a per-chat override
     val enabledPromptPresetIds: Set<String>? = null, // Null inherits global settings; non-null is per-chat override
+    val activeChatPresetId: String? = null, // Null inherits global DisplaySetting.activeChatPresetId
     val perChatContextBudget: ContextBudgetConfig? = null, // Null inherits global settings; non-null is per-chat override
     @Serializable(with = InstantSerializer::class)
     val createAt: Instant = Instant.now(),

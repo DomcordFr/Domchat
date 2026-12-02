@@ -344,6 +344,7 @@ class DomChatApp : Application(), SingletonImageLoader.Factory, Configuration.Pr
             runCatching { me.lucid.domchat.data.model.clearCompiledRegexCache() }
             runCatching { me.lucid.domchat.ui.components.richtext.clearMarkdownAstCache() }
             runCatching { me.lucid.domchat.ui.components.chat.clearRpFormattedTextCache() }
+            runCatching { get<me.lucid.domchat.data.repository.MemoryRepository>().clearEmbeddingCache() }
             runCatching { me.lucid.domchat.service.assist.AssistScreenHolder.clear() }
         }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {

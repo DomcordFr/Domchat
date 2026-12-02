@@ -589,6 +589,7 @@ fun AssistantCreationSheet(
                                     )
                                 )
                             },
+                            keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                             modifier = Modifier.fillMaxWidth(),
                             shape = me.lucid.domchat.ui.theme.AppShapes.InputField
                         )

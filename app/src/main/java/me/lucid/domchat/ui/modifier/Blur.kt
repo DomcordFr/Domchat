@@ -3,13 +3,20 @@ package me.lucid.domchat.ui.modifier
 import android.os.Build
 import android.view.ViewParent
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -18,7 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -400,6 +411,227 @@ internal inline fun <T> runCatchingDetachedLayout(block: () -> T): T? {
     } catch (error: IllegalStateException) {
         if (isDetachedLayoutCoordinate(error)) null else throw error
     }
+}
+
+private const val PROGRESSIVE_EDGE_BLUR_AGSL = """
+    uniform shader content;
+    uniform float2 direction;
+    uniform float maxRadius;
+    uniform float topInset;
+    uniform float topHeight;
+    uniform float bottomHeight;
+    uniform float height;
+    uniform float width;
+
+    half4 main(float2 coord) {
+        float t = 0.0;
+        if (topHeight > 0.5 && coord.y < topInset + topHeight) {
+            float u = clamp(1.0 - (coord.y - topInset) / topHeight, 0.0, 1.0);
+            t = max(t, u * u * (3.0 - 2.0 * u));
+        }
+        if (bottomHeight > 0.5 && coord.y > height - bottomHeight) {
+            float u = clamp((coord.y - (height - bottomHeight)) / bottomHeight, 0.0, 1.0);
+            t = max(t, u * u * (3.0 - 2.0 * u));
+        }
+        float radius = maxRadius * t;
+        if (radius < 0.35) {
+            return content.eval(coord);
+        }
+
+        float stepPx = radius / 8.0;
+        float2 minC = float2(0.5, 0.5);
+        float2 maxC = float2(max(width - 0.5, 0.5), max(height - 0.5, 0.5));
+
+        half4 acc = content.eval(coord) * 0.12564;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 1.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 1.0), minC, maxC))) * 0.11964;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 2.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 2.0), minC, maxC))) * 0.10334;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 3.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 3.0), minC, maxC))) * 0.08096;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 4.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 4.0), minC, maxC))) * 0.05752;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 5.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 5.0), minC, maxC))) * 0.03706;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 6.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 6.0), minC, maxC))) * 0.02166;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 7.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 7.0), minC, maxC))) * 0.01148;
+        acc += (content.eval(clamp(coord + direction * (stepPx * 8.0), minC, maxC)) +
+                content.eval(clamp(coord - direction * (stepPx * 8.0), minC, maxC))) * 0.00552;
+        return acc;
+    }
+"""
+
+/**
+ * Direct 2-pass separable AGSL progressive edge blur (Android 13+ / API 33+).
+ * Scales the Gaussian blur radius smoothly from [blurDp] at the top/bottom edges down to 0px
+ * into the content area, with an instant 1-fetch pass-through in the middle of the screen.
+ * [topInsetDp] shifts the top feather ramp to start cleanly right below a collapsible header bar.
+ */
+@Composable
+fun Modifier.progressiveEdgeBlur(
+    blurDp: Float,
+    topHeightDp: Dp,
+    bottomHeightDp: Dp,
+    topInsetDp: Dp = 0.dp,
+): Modifier {
+    if (blurDp <= 0.1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return this
+    }
+    if (topHeightDp <= 0.dp && bottomHeightDp <= 0.dp) return this
+
+    val density = LocalDensity.current
+    val maxRadiusPx = with(density) { blurDp.coerceIn(0f, 60f).dp.toPx() * 1.4f }
+    val topPx = with(density) { topHeightDp.coerceAtLeast(0.dp).toPx() }
+    val bottomPx = with(density) { bottomHeightDp.coerceAtLeast(0.dp).toPx() }
+    val effectiveTopInsetPx = if (topPx > 0.5f) {
+        with(density) { topInsetDp.coerceAtLeast(0.dp).toPx() }
+    } else {
+        0f
+    }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    var containerHeightPx by remember { mutableIntStateOf(0) }
+
+    val effect = remember(maxRadiusPx, effectiveTopInsetPx, topPx, bottomPx, containerWidthPx, containerHeightPx) {
+        val w = containerWidthPx.toFloat()
+        val h = containerHeightPx.toFloat()
+        if (w <= 1f || h <= 1f || maxRadiusPx <= 0.5f) {
+            null
+        } else {
+            val horizShader = android.graphics.RuntimeShader(PROGRESSIVE_EDGE_BLUR_AGSL).apply {
+                setFloatUniform("direction", 1f, 0f)
+                setFloatUniform("maxRadius", maxRadiusPx)
+                setFloatUniform("topInset", effectiveTopInsetPx)
+                setFloatUniform("topHeight", topPx)
+                setFloatUniform("bottomHeight", bottomPx)
+                setFloatUniform("height", h)
+                setFloatUniform("width", w)
+            }
+            val vertShader = android.graphics.RuntimeShader(PROGRESSIVE_EDGE_BLUR_AGSL).apply {
+                setFloatUniform("direction", 0f, 1f)
+                setFloatUniform("maxRadius", maxRadiusPx)
+                setFloatUniform("topInset", effectiveTopInsetPx)
+                setFloatUniform("topHeight", topPx)
+                setFloatUniform("bottomHeight", bottomPx)
+                setFloatUniform("height", h)
+                setFloatUniform("width", w)
+            }
+            val horizEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(horizShader, "content")
+            val vertEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(vertShader, "content")
+            android.graphics.RenderEffect.createChainEffect(vertEffect, horizEffect).asComposeRenderEffect()
+        }
+    }
+
+    return this
+        .onSizeChanged { size ->
+            if (size.width != containerWidthPx) {
+                containerWidthPx = size.width
+            }
+            if (size.height != containerHeightPx) {
+                containerHeightPx = size.height
+            }
+        }
+        .graphicsLayer {
+            renderEffect = effect
+        }
+}
+
+/**
+ * Convenience progressive optical edge blur for Settings subpages and pop-overs.
+ * Uses a gentle ~3.2dp frost spread across a generous feather ramp so scrolling
+ * content softens naturally under headers/footers without a harsh compressed band.
+ */
+@Composable
+fun Modifier.settingsEdgeBlur(
+    canScrollBack: Boolean,
+    canScrollForward: Boolean = false,
+    topInsetDp: Dp = 0.dp,
+    topHeightDp: Dp = 84.dp,
+    bottomHeightDp: Dp = 88.dp,
+    blurDp: Float = 3.2f,
+): Modifier {
+    val topProgress by animateFloatAsState(
+        targetValue = if (canScrollBack) 1f else 0f,
+        animationSpec = tween(200),
+        label = "settings_edge_blur_top",
+    )
+    val bottomProgress by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(200),
+        label = "settings_edge_blur_bottom",
+    )
+    val softTopHeight = if (topHeightDp > 0.dp) maxOf(topHeightDp, 64.dp) else 0.dp
+    val softBottomHeight = if (bottomHeightDp > 0.dp) maxOf(bottomHeightDp, 64.dp) else 0.dp
+    return this.progressiveEdgeBlur(
+        blurDp = blurDp,
+        topHeightDp = (softTopHeight.value * topProgress).dp,
+        bottomHeightDp = (softBottomHeight.value * bottomProgress).dp,
+        topInsetDp = topInsetDp,
+    )
+}
+
+@Composable
+fun Modifier.settingsEdgeBlur(
+    listState: LazyListState,
+    topInsetDp: Dp = 0.dp,
+    enableBottom: Boolean = true,
+    topHeightDp: Dp = 84.dp,
+    bottomHeightDp: Dp = 88.dp,
+    blurDp: Float = 3.2f,
+): Modifier {
+    val canBack by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val canFwd by remember(listState, enableBottom) { derivedStateOf { enableBottom && listState.canScrollForward } }
+    return this.settingsEdgeBlur(
+        canScrollBack = canBack,
+        canScrollForward = canFwd,
+        topInsetDp = topInsetDp,
+        topHeightDp = topHeightDp,
+        bottomHeightDp = bottomHeightDp,
+        blurDp = blurDp,
+    )
+}
+
+@Composable
+fun Modifier.settingsEdgeBlur(
+    gridState: LazyGridState,
+    topInsetDp: Dp = 0.dp,
+    enableBottom: Boolean = true,
+    topHeightDp: Dp = 84.dp,
+    bottomHeightDp: Dp = 88.dp,
+    blurDp: Float = 3.2f,
+): Modifier {
+    val canBack by remember(gridState) { derivedStateOf { gridState.canScrollBackward } }
+    val canFwd by remember(gridState, enableBottom) { derivedStateOf { enableBottom && gridState.canScrollForward } }
+    return this.settingsEdgeBlur(
+        canScrollBack = canBack,
+        canScrollForward = canFwd,
+        topInsetDp = topInsetDp,
+        topHeightDp = topHeightDp,
+        bottomHeightDp = bottomHeightDp,
+        blurDp = blurDp,
+    )
+}
+
+@Composable
+fun Modifier.settingsEdgeBlur(
+    scrollState: ScrollState,
+    topInsetDp: Dp = 0.dp,
+    enableBottom: Boolean = true,
+    topHeightDp: Dp = 84.dp,
+    bottomHeightDp: Dp = 88.dp,
+    blurDp: Float = 3.2f,
+): Modifier {
+    val canBack by remember(scrollState) { derivedStateOf { scrollState.canScrollBackward } }
+    val canFwd by remember(scrollState, enableBottom) { derivedStateOf { enableBottom && scrollState.canScrollForward } }
+    return this.settingsEdgeBlur(
+        canScrollBack = canBack,
+        canScrollForward = canFwd,
+        topInsetDp = topInsetDp,
+        topHeightDp = topHeightDp,
+        bottomHeightDp = bottomHeightDp,
+        blurDp = blurDp,
+    )
 }
 
 // Backward compatibility aliases

@@ -538,16 +538,18 @@ class GoogleProvider(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): JsonObject = buildJsonObject {
-        // System message if available
-        val systemMessage = messages.firstOrNull { it.role == MessageRole.SYSTEM }
-        if (systemMessage != null && !params.model.outputModalities.contains(Modality.IMAGE)) {
+        // System message if available: combine all leading SYSTEM messages so preset blocks are preserved
+        val leadingSystemText = messages
+            .takeWhile { it.role == MessageRole.SYSTEM }
+            .flatMap { it.parts.filterIsInstance<UIMessagePart.Text>() }
+            .map { it.text }
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        if (leadingSystemText.isNotBlank() && !params.model.outputModalities.contains(Modality.IMAGE)) {
             put("systemInstruction", buildJsonObject {
                 putJsonArray("parts") {
                     add(buildJsonObject {
-                        put(
-                            "text",
-                            systemMessage.parts.filterIsInstance<UIMessagePart.Text>()
-                                .joinToString { it.text })
+                        put("text", leadingSystemText)
                     })
                 }
             })
@@ -557,6 +559,7 @@ class GoogleProvider(
         put("generationConfig", buildJsonObject {
             if (params.temperature != null) put("temperature", params.temperature)
             if (params.topP != null) put("topP", params.topP)
+            if (params.topK != null && params.topK > 0) put("topK", params.topK)
             if (params.maxTokens != null) put("maxOutputTokens", params.maxTokens)
             if (params.model.outputModalities.contains(Modality.IMAGE)) {
                 put("responseModalities", buildJsonArray {
@@ -730,7 +733,10 @@ class GoogleProvider(
 
     private fun buildContents(messages: List<UIMessage>, isGemini3: Boolean = false): JsonArray {
         return buildJsonArray {
-            val uploadable = messages.filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
+            val uploadable = messages
+                .dropWhile { it.role == MessageRole.SYSTEM }
+                .filter { it.isValidToUpload() }
+                .map { msg -> if (msg.role == MessageRole.SYSTEM) msg.copy(role = MessageRole.USER) else msg }
             var i = 0
             while (i < uploadable.size) {
                 val message = uploadable[i]

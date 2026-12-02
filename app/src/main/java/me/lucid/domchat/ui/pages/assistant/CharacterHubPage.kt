@@ -2,9 +2,12 @@ package me.lucid.domchat.ui.pages.assistant
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -21,14 +24,18 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import me.lucid.domchat.ui.modifier.ApplyDialogWindowBlur
 import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.fadeHorizontalEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.material.icons.rounded.Reorder
 import androidx.compose.material.icons.rounded.Download
 import me.lucid.domchat.ui.theme.liquidGlassSurface
@@ -80,6 +87,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Search
@@ -102,8 +110,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Folder
+import kotlinx.coroutines.delay
 import me.lucid.domchat.ui.components.chat.DomChatInWindowBottomSheet
 import me.lucid.domchat.ui.components.chat.DomChatSheetDragHandle
 import me.lucid.domchat.ui.components.chat.DomChatSheetHeader
@@ -179,22 +189,25 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import coil3.request.crossfade
 import androidx.compose.ui.graphics.SolidColor
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import me.lucid.domchat.R
 import me.lucid.domchat.utils.safeDrawableResId
-import kotlinx.coroutines.launch
 import kotlin.text.Regex
 import me.lucid.domchat.data.model.Avatar
 import me.lucid.domchat.ui.components.chat.CharacterNotesBottomSheet
 import me.lucid.domchat.ui.components.chat.formatRoleplayTextWithCdnImages
 import me.lucid.domchat.ui.components.chat.cleanHtmlImgToMarkdown
 import me.lucid.domchat.ui.components.richtext.MarkdownBlock
+import me.lucid.domchat.ui.components.richtext.RichHtmlCard
+import me.lucid.domchat.ui.components.richtext.RichHtmlDetector
 import me.lucid.domchat.ui.components.richtext.SimpleHtmlBlock
 import me.lucid.domchat.ui.components.ui.AppToasterState
 import me.lucid.domchat.ui.components.ui.DomChatGlassPillButton
@@ -246,15 +259,38 @@ enum class CharacterSortOption {
 fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val modelCatalogService: ModelCatalogService = koinInject()
+    val httpClient: me.lucid.common.platform.PlatformHttpClient = koinInject()
     val catalogSnapshot by modelCatalogService.snapshotFlow.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val isDark = LocalDarkMode.current
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val toaster: AppToasterState? = LocalToaster.current
+    val haptics = rememberPremiumHaptics()
+
+    val hubPrefs = remember(context) {
+        context.getSharedPreferences("character_hub_prefs", android.content.Context.MODE_PRIVATE)
+    }
+
     var searchQuery by remember { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
     var isGridView by remember { mutableStateOf(true) }
-    var sortOption by remember { mutableStateOf(CharacterSortOption.RECENT) }
+    var sortOption by remember {
+        mutableStateOf(
+            runCatching {
+                val saved = hubPrefs.getString("sort_option", CharacterSortOption.RECENT.name)
+                CharacterSortOption.valueOf(saved ?: CharacterSortOption.RECENT.name)
+            }.getOrDefault(CharacterSortOption.RECENT)
+        )
+    }
     var sortMenuOpen by remember { mutableStateOf(false) }
+    fun selectSortOption(option: CharacterSortOption) {
+        haptics.perform(HapticPattern.Pop)
+        sortOption = option
+        sortMenuOpen = false
+        hubPrefs.edit().putString("sort_option", option.name).apply()
+    }
     val sortArrowRotation by animateFloatAsState(
         targetValue = if (sortMenuOpen) 180f else 0f,
         animationSpec = spring(
@@ -272,7 +308,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
     var showExportDialogFor by remember { mutableStateOf<Assistant?>(null) }
 
     // Group / folder state
-    var selectedGroupId by remember { mutableStateOf<String?>(null) } // null = "All"
+    var selectedGroupId by rememberSaveable { mutableStateOf<String?>(null) } // null = "All"
     var groupNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var groupOrder by remember { mutableStateOf<List<String>>(emptyList()) }
     var charGroupAssignments by remember { mutableStateOf<Map<String, String>>(emptyMap()) } // characterId -> groupId
@@ -287,11 +323,6 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
         kotlinx.coroutines.delay(120)
         isGroupTabsInitialized = true
     }
-
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val toaster: AppToasterState? = LocalToaster.current
-    val haptics = rememberPremiumHaptics()
 
     /**
      * Persists group names and character-to-group assignments to SharedPreferences
@@ -384,38 +415,78 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
         }
     }
 
-    // Import file launcher
+    // Import file launcher (supports single or batch character card import)
     val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
                 try {
-                    val result = withContext(Dispatchers.IO) {
-                        AssistantExportImport.parseImport(uri, context)
+                    val imported = mutableListOf<Assistant>()
+                    val errors = mutableListOf<String>()
+                    withContext(Dispatchers.IO) {
+                        for (uri in uris) {
+                            when (val result = AssistantExportImport.parseImport(uri, context)) {
+                                is AssistantExportImport.ImportResult.Success -> {
+                                    imported.add(result.assistant)
+                                }
+                                is AssistantExportImport.ImportResult.Configurable -> {
+                                    val finalAssistant = result.exportV1?.let {
+                                        AssistantExportImport.finalizeLastChatImport(
+                                            export = it,
+                                            context = context,
+                                            importMemories = result.hasMemories,
+                                            importLorebooks = result.hasLorebooks
+                                        )
+                                    } ?: result.assistant
+                                    imported.add(finalAssistant)
+                                }
+                                is AssistantExportImport.ImportResult.Error -> {
+                                    errors.add(result.message)
+                                }
+                            }
+                        }
                     }
-                    when (result) {
-                        is AssistantExportImport.ImportResult.Success -> {
-                            vm.addAssistant(result.assistant)
-                            toaster?.show("Imported ${result.assistant.name}")
+                    if (imported.isNotEmpty()) {
+                        val enriched = if (settings.displaySetting.enableJanitorHub) {
+                            imported.map { assistantItem ->
+                                val rawCreator = assistantItem.creator?.trim().orEmpty()
+                                if (rawCreator.contains("janitorai.com/", ignoreCase = true)) {
+                                    val resolved = me.lucid.domchat.ui.pages.setting.resolveJanitorCreatorFromBackend(
+                                        rawCreator = rawCreator,
+                                        httpClient = httpClient,
+                                    )
+                                    if (resolved != null && resolved.name.isNotBlank()) {
+                                        assistantItem.copy(creator = resolved.name)
+                                    } else {
+                                        assistantItem
+                                    }
+                                } else {
+                                    assistantItem
+                                }
+                            }
+                        } else {
+                            imported
                         }
-                        is AssistantExportImport.ImportResult.Configurable -> {
-                            val finalAssistant = result.exportV1?.let {
-                                AssistantExportImport.finalizeLastChatImport(
-                                    export = it,
-                                    context = context,
-                                    importMemories = result.hasMemories,
-                                    importLorebooks = result.hasLorebooks
-                                )
-                            } ?: result.assistant
-                            vm.addAssistant(finalAssistant)
-                            toaster?.show("Imported ${finalAssistant.name}")
+                        vm.addAssistants(enriched)
+                        haptics.perform(HapticPattern.Success)
+                        val msg = if (enriched.size == 1) {
+                            "Imported ${enriched.first().name}"
+                        } else {
+                            "Imported ${enriched.size} characters"
                         }
-                        is AssistantExportImport.ImportResult.Error -> {
-                            toaster?.show(result.message, ToastType.Error)
+                        toaster?.show(msg)
+                    }
+                    if (errors.isNotEmpty()) {
+                        val errMsg = if (errors.size == 1 && imported.isEmpty()) {
+                            errors.first()
+                        } else {
+                            "${errors.size} file${if (errors.size == 1) "" else "s"} failed to import"
                         }
+                        toaster?.show(errMsg, ToastType.Error)
                     }
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     toaster?.show("Import failed: ${e.message}", ToastType.Error)
                 }
             }
@@ -424,6 +495,42 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
 
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
+
+    // Auto-resolve any DataCat / JanitorAI creator links in the background so cards show real names or Deleted without manual clicks
+    LaunchedEffect(settings.assistants, settings.displaySetting.enableJanitorHub) {
+        if (!settings.displaySetting.enableJanitorHub) return@LaunchedEffect
+        val pending = settings.assistants.filter { char ->
+            !char.isDeleted &&
+                char.creator?.contains("janitorai.com/", ignoreCase = true) == true
+        }
+        for (char in pending) {
+            val rawCreator = char.creator?.trim().orEmpty()
+            if (rawCreator.isEmpty()) continue
+            when (
+                val resolution = me.lucid.domchat.ui.pages.setting.resolveJanitorCreatorStatus(
+                    rawCreator = rawCreator,
+                    httpClient = httpClient,
+                )
+            ) {
+                is me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Resolved -> {
+                    if (resolution.target.name.isNotBlank()) {
+                        val updated = char.copy(creator = resolution.target.name)
+                        vm.updateAssistant(updated)
+                        if (inspectingAssistant?.id == char.id) {
+                            inspectingAssistant = updated
+                        }
+                    }
+                }
+                me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Deleted -> {
+                    val deletedSet = hubPrefs.getStringSet("deleted_creator_urls", emptySet()).orEmpty().toMutableSet()
+                    if (deletedSet.add(rawCreator)) {
+                        hubPrefs.edit().putStringSet("deleted_creator_urls", deletedSet).apply()
+                    }
+                }
+                me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Unavailable -> Unit
+            }
+        }
+    }
 
     // 250ms debouncer prevents main-thread keyboard freeze on hundreds of characters
     LaunchedEffect(Unit) {
@@ -451,7 +558,24 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
     val visibleAssistants = remember(settings.assistants) {
         settings.assistants.filter { !it.isDeleted }
     }
-    var baseFilteredAssistants by remember { mutableStateOf(visibleAssistants) }
+    var savedGridIndex by rememberSaveable { mutableStateOf(0) }
+    var savedGridOffset by rememberSaveable { mutableStateOf(0) }
+    var savedListIndex by rememberSaveable { mutableStateOf(0) }
+    var savedListOffset by rememberSaveable { mutableStateOf(0) }
+    var hasInitialSorted by remember { mutableStateOf(sortOption != CharacterSortOption.RECENT) }
+    var hasRestoredScroll by remember { mutableStateOf(false) }
+
+    var baseFilteredAssistants by remember {
+        mutableStateOf(
+            when (sortOption) {
+                CharacterSortOption.NAME -> visibleAssistants.sortedBy { it.name.lowercase() }.distinctBy { it.id }
+                CharacterSortOption.CREATOR -> visibleAssistants.sortedBy { it.creator?.lowercase() ?: "" }.distinctBy { it.id }
+                CharacterSortOption.NEWEST -> visibleAssistants.asReversed().distinctBy { it.id }
+                CharacterSortOption.OLDEST -> visibleAssistants.distinctBy { it.id }
+                CharacterSortOption.RECENT -> visibleAssistants.asReversed().distinctBy { it.id }
+            }
+        )
+    }
 
     // Fast indexed background search: searches name, creator without scanning multi-KB prompt blobs
     LaunchedEffect(
@@ -492,23 +616,63 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                 withContext(Dispatchers.Main) {
                     loadError = null
                     baseFilteredAssistants = distinctSorted
+                    hasInitialSorted = true
                 }
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
                 loadError = e
                 baseFilteredAssistants = emptyList()
+                hasInitialSorted = true
             }
         }
     }
 
-    // Group filter applied synchronously so cards update on the exact frame the group tab switches
-    val filteredAssistants = remember(baseFilteredAssistants, selectedGroupId, charGroupAssignments) {
-        if (selectedGroupId == null) {
+    LaunchedEffect(hasInitialSorted) {
+        if (!hasInitialSorted) return@LaunchedEffect
+        if (!hasRestoredScroll) {
+            if (savedGridIndex > 0 || savedGridOffset > 0) {
+                gridState.scrollToItem(savedGridIndex, savedGridOffset)
+            }
+            if (savedListIndex > 0 || savedListOffset > 0) {
+                listState.scrollToItem(savedListIndex, savedListOffset)
+            }
+            hasRestoredScroll = true
+        }
+    }
+
+    LaunchedEffect(gridState, hasRestoredScroll) {
+        if (!hasRestoredScroll) return@LaunchedEffect
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                savedGridIndex = idx
+                savedGridOffset = off
+            }
+    }
+
+    LaunchedEffect(listState, hasRestoredScroll) {
+        if (!hasRestoredScroll) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                savedListIndex = idx
+                savedListOffset = off
+            }
+    }
+
+    // Group transition state: displayedGroupId swaps cleanly mid-transition so cards never flash before sliding!
+    var displayedGroupId by remember { mutableStateOf<String?>(null) }
+    var previousGroupId by remember { mutableStateOf<String?>(null) }
+    var hasSeenInitialGroup by remember { mutableStateOf(false) }
+    val groupCardsAlpha = remember { Animatable(1f) }
+    val groupCardsOffsetX = remember { Animatable(0f) }
+
+    // Group filter uses displayedGroupId so outgoing cards finish sliding out cleanly before new group cards slide in
+    val filteredAssistants = remember(baseFilteredAssistants, displayedGroupId, charGroupAssignments) {
+        if (displayedGroupId == null) {
             baseFilteredAssistants
         } else {
             baseFilteredAssistants.filter { char ->
-                charGroupAssignments[char.id.toString()] == selectedGroupId
+                charGroupAssignments[char.id.toString()] == displayedGroupId
             }
         }
     }
@@ -535,6 +699,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
+                        haptics.perform(HapticPattern.Pop)
                         scope.launch {
                             val newChar = Assistant(name = "New Character")
                             vm.addAssistant(newChar)
@@ -552,29 +717,41 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
             }
         }
     ) { padding ->
-        var previousGroupId by remember { mutableStateOf<String?>(null) }
-        var hasSeenInitialGroup by remember { mutableStateOf(false) }
-        val groupCardsAlpha = remember { Animatable(1f) }
-        val groupCardsOffsetX = remember { Animatable(0f) }
-
+        val slideDistPx = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.toPx() }
         LaunchedEffect(selectedGroupId) {
             if (!hasSeenInitialGroup) {
                 hasSeenInitialGroup = true
                 previousGroupId = selectedGroupId
+                displayedGroupId = selectedGroupId
                 return@LaunchedEffect
             }
+            if (selectedGroupId == displayedGroupId) return@LaunchedEffect
             val allOrdered = listOf<String?>(null) + (groupOrder.filter { it in groupNames } + groupNames.keys.filter { it !in groupOrder })
             val prevIdx = allOrdered.indexOf(previousGroupId).let { if (it == -1) 0 else it }
             val nextIdx = allOrdered.indexOf(selectedGroupId).let { if (it == -1) 0 else it }
             previousGroupId = selectedGroupId
             val dir = if (nextIdx >= prevIdx) 1f else -1f
-            groupCardsOffsetX.snapTo(dir * 48f)
-            groupCardsAlpha.snapTo(0f)
+
+            // Phase 1: Glide outgoing group cards cleanly out in opposite direction
+            val exitOffset = launch {
+                groupCardsOffsetX.animateTo(-dir * slideDistPx * 0.55f, tween(160, easing = FastOutSlowInEasing))
+            }
+            val exitAlpha = launch {
+                groupCardsAlpha.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
+            }
+            exitOffset.join()
+            exitAlpha.join()
+
+            // Swap group content cleanly while invisible
+            displayedGroupId = selectedGroupId
+            groupCardsOffsetX.snapTo(dir * slideDistPx)
+
+            // Phase 2: Smoothly glide incoming group cards into place
             launch {
-                groupCardsOffsetX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                groupCardsOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 210f))
             }
             launch {
-                groupCardsAlpha.animateTo(1f, tween(180, easing = LinearOutSlowInEasing))
+                groupCardsAlpha.animateTo(1f, tween(300, easing = LinearOutSlowInEasing))
             }
         }
 
@@ -602,6 +779,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .settingsEdgeBlur(gridState = gridState)
                         .nestedScroll(collapseBehavior.nestedScrollConnection)
                 ) {
                     // Header items: scroll away with content (only OneUITopAppBar stays sticky)
@@ -644,12 +822,24 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                     .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, RoundedCornerShape(20.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text(
-                                    text = "${filteredAssistants.size} Characters",
-                                    fontSize = 12.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    me.lucid.domchat.ui.motion.RollingCounterText(
+                                        count = filteredAssistants.size,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                    Text(
+                                        text = if (filteredAssistants.size == 1) " Character" else " Characters",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.weight(1f))
@@ -670,7 +860,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 RoundedCornerShape(20.dp)
                                             ),
                                         color = Color.Transparent,
-                                        onClick = { sortMenuOpen = true },
+                                        onClick = {
+                                            haptics.perform(HapticPattern.Pop)
+                                            sortMenuOpen = true
+                                        },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -726,9 +919,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.RECENT
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.RECENT)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.RECENT) {
                                                 {
@@ -750,9 +941,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.NAME
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.NAME)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.NAME) {
                                                 {
@@ -774,9 +963,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.CREATOR
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.CREATOR)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.CREATOR) {
                                                 {
@@ -798,9 +985,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.NEWEST
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.NEWEST)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.NEWEST) {
                                                 {
@@ -822,9 +1007,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.OLDEST
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.OLDEST)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.OLDEST) {
                                                 {
@@ -850,7 +1033,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                             RoundedCornerShape(20.dp)
                                         ),
                                     color = Color.Transparent,
-                                    onClick = { filterMenuOpen = true }
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        filterMenuOpen = true
+                                    }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -891,7 +1077,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                             )
 
                             Surface(
-                                onClick = { isGridView = !isGridView },
+                                onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    isGridView = !isGridView
+                                },
                                 shape = AppShapes.ButtonPill,
                                 color = Color(0xFF000000),
                                 border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
@@ -977,8 +1166,11 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                 assistant = char,
                                 settings = settings,
                                 isDark = isDark,
-                                onClick = { inspectingAssistant = char },
+                                onClick = {
+                                    inspectingAssistant = char
+                                },
                                 onLongClick = {
+                                    haptics.perform(HapticPattern.Pop)
                                     characterToMove = char
                                     showMoveToGroupDialog = true
                                 }
@@ -994,6 +1186,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .settingsEdgeBlur(listState = listState)
                         .nestedScroll(collapseBehavior.nestedScrollConnection)
                 ) {
                     // Header items: scroll away with content (only OneUITopAppBar stays sticky)
@@ -1036,12 +1229,24 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                     .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, RoundedCornerShape(20.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text(
-                                    text = "${filteredAssistants.size} Characters",
-                                    fontSize = 12.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    me.lucid.domchat.ui.motion.RollingCounterText(
+                                        count = filteredAssistants.size,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                    Text(
+                                        text = if (filteredAssistants.size == 1) " Character" else " Characters",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 12.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.weight(1f))
@@ -1062,7 +1267,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 RoundedCornerShape(20.dp)
                                             ),
                                         color = Color.Transparent,
-                                        onClick = { sortMenuOpen = true },
+                                        onClick = {
+                                            haptics.perform(HapticPattern.Pop)
+                                            sortMenuOpen = true
+                                        },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1118,9 +1326,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.RECENT
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.RECENT)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.RECENT) {
                                                 {
@@ -1142,9 +1348,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.NAME
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.NAME)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.NAME) {
                                                 {
@@ -1166,9 +1370,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.CREATOR
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.CREATOR)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.CREATOR) {
                                                 {
@@ -1190,9 +1392,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.NEWEST
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.NEWEST)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.NEWEST) {
                                                 {
@@ -1214,9 +1414,7 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                                 )
                                             },
                                             onClick = {
-                                                haptics.perform(HapticPattern.Pop)
-                                                sortOption = CharacterSortOption.OLDEST
-                                                sortMenuOpen = false
+                                                selectSortOption(CharacterSortOption.OLDEST)
                                             },
                                             trailingIcon = if (sortOption == CharacterSortOption.OLDEST) {
                                                 {
@@ -1242,7 +1440,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                                             RoundedCornerShape(20.dp)
                                         ),
                                     color = Color.Transparent,
-                                    onClick = { filterMenuOpen = true }
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        filterMenuOpen = true
+                                    }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1283,7 +1484,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                             )
 
                             Surface(
-                                onClick = { isGridView = !isGridView },
+                                onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    isGridView = !isGridView
+                                },
                                 shape = AppShapes.ButtonPill,
                                 color = Color(0xFF000000),
                                 border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
@@ -1368,8 +1572,11 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                             CharacterListRow(
                                 assistant = char,
                                 isDark = isDark,
-                                onClick = { inspectingAssistant = char },
+                                onClick = {
+                                    inspectingAssistant = char
+                                },
                                 onLongClick = {
+                                    haptics.perform(HapticPattern.Pop)
                                     characterToMove = char
                                     showMoveToGroupDialog = true
                                 }
@@ -1403,7 +1610,10 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        IconButton(onClick = { filterMenuOpen = false }) {
+                        IconButton(onClick = {
+                            haptics.perform(HapticPattern.Pop)
+                            filterMenuOpen = false
+                        }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
@@ -1450,12 +1660,16 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = {
+                            haptics.perform(HapticPattern.Pop)
                             selectedTagIds = emptySet()
                             filterMenuOpen = false
                         }) {
                             Text("Reset", color = Color(0xFF8A8A96))
                         }
-                        TextButton(onClick = { filterMenuOpen = false }) {
+                        TextButton(onClick = {
+                            haptics.perform(HapticPattern.Pop)
+                            filterMenuOpen = false
+                        }) {
                             Text("Apply", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1479,17 +1693,18 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
             },
             onDismiss = { inspectingAssistant = null },
             onStartChat = {
-                inspectingAssistant = null
                 scope.launch {
                     try {
                         vm.updateSettings(settings.copy(assistantId = char.id))
                         val conversation = withContext(Dispatchers.IO) {
                             vm.createConversation(char.id)
                         }
+                        inspectingAssistant = null
                         withContext(Dispatchers.Main) {
                             navigateToChatPage(navController, conversation.id)
                         }
                     } catch (e: Exception) {
+                        inspectingAssistant = null
                         withContext(Dispatchers.Main) {
                             loadError = e
                             toaster?.show(
@@ -1499,6 +1714,20 @@ fun CharacterHubPage(vm: AssistantVM = koinViewModel()) {
                         }
                     }
                 }
+            },
+            onOpenCreator = { creatorName ->
+                if (settings.displaySetting.enableJanitorHub) {
+                    scope.launch {
+                        delay(180)
+                        navController.navigate(Screen.SettingJanitor(initialCreatorName = creatorName))
+                    }
+                }
+            },
+            enableJanitorHub = settings.displaySetting.enableJanitorHub,
+            onUpdateCreator = { resolvedName ->
+                val updated = char.copy(creator = resolvedName)
+                vm.updateAssistant(updated)
+                inspectingAssistant = updated
             },
             onEdit = {
                 inspectingAssistant = null
@@ -1694,41 +1923,102 @@ fun FullCharacterCardImage(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
+        val placeholderPainter = painterResource(id = R.drawable.placeholder_dark)
         when (avatar) {
             is Avatar.Image -> {
                 val context = LocalContext.current
                 // ImageRequest.build() can throw on a malformed avatar URL; never let one bad
                 // avatar crash hub composition — fall back to a null model (AsyncImage is null-safe).
-                val request = remember(avatar.url) {
+                // Disable Coil CrossfadePainter which forces center alignment instead of TopCenter.
+                val request = remember(avatar.url, context) {
                     try {
-                        coil3.request.ImageRequest.Builder(context)
+                        ImageRequest.Builder(context)
                             .data(avatar.url)
                             .size(360, 520)
-                            .crossfade(true)
+                            .precision(Precision.INEXACT)
+                            .crossfade(false)
                             .build()
                     } catch (_: Exception) {
                         null
                     }
                 }
+                var loadedInstant by remember(avatar.url) { mutableStateOf(false) }
+                var loadedAnimated by remember(avatar.url) { mutableStateOf(false) }
+                val imageAlpha by animateFloatAsState(
+                    targetValue = if (loadedAnimated) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "hub_card_img_fade",
+                )
+                Image(
+                    painter = placeholderPainter,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    alignment = Alignment.TopCenter,
+                    contentScale = ContentScale.Crop,
+                )
                 AsyncImage(
                     model = request,
                     contentDescription = name,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (loadedInstant) 1f else imageAlpha },
                     alignment = Alignment.TopCenter,
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil3.decode.DataSource.MEMORY_CACHE ||
+                            state.result.dataSource == coil3.decode.DataSource.MEMORY
+                        ) {
+                            loadedInstant = true
+                        } else {
+                            loadedAnimated = true
+                        }
+                    },
                 )
             }
             is Avatar.Resource -> {
-                val context = androidx.compose.ui.platform.LocalContext.current
-                val safeId = androidx.compose.runtime.remember(avatar.id, context) {
-                    safeDrawableResId(context, avatar.id, me.lucid.domchat.R.drawable.default_generical_pfp)
+                val context = LocalContext.current
+                val safeId = remember(avatar.id, context) {
+                    safeDrawableResId(context, avatar.id, R.drawable.default_generical_pfp)
                 }
-                AsyncImage(
-                    model = safeId,
-                    contentDescription = name,
+                val request = remember(safeId, context) {
+                    ImageRequest.Builder(context)
+                        .data(safeId)
+                        .size(360, 520)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
+                }
+                var loadedInstant by remember(safeId) { mutableStateOf(false) }
+                var loadedAnimated by remember(safeId) { mutableStateOf(false) }
+                val imageAlpha by animateFloatAsState(
+                    targetValue = if (loadedAnimated) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "hub_res_img_fade",
+                )
+                Image(
+                    painter = placeholderPainter,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     alignment = Alignment.TopCenter,
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                )
+                AsyncImage(
+                    model = request,
+                    contentDescription = name,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (loadedInstant) 1f else imageAlpha },
+                    alignment = Alignment.TopCenter,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (state.result.dataSource == coil3.decode.DataSource.MEMORY_CACHE ||
+                            state.result.dataSource == coil3.decode.DataSource.MEMORY
+                        ) {
+                            loadedInstant = true
+                        } else {
+                            loadedAnimated = true
+                        }
+                    },
                 )
             }
             is Avatar.Emoji -> {
@@ -1844,12 +2134,34 @@ fun CharacterPortraitCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Horizontal scrollable tag pill row (lightweight Row avoids SubcomposeLayout per card)
+            // Horizontal scrollable tag pill row with smooth left & right edge fades
             if (resolvedTagNames.isNotEmpty()) {
+                val tagScrollState = rememberScrollState()
+                val canScrollTagsLeft by remember(tagScrollState) {
+                    derivedStateOf { tagScrollState.canScrollBackward }
+                }
+                val canScrollTagsRight by remember(tagScrollState) {
+                    derivedStateOf { tagScrollState.maxValue != Int.MAX_VALUE && tagScrollState.canScrollForward }
+                }
+                val leftTagFade = animateFloatAsState(
+                    targetValue = if (canScrollTagsLeft) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "hub_card_tags_left_fade",
+                )
+                val rightTagFade = animateFloatAsState(
+                    targetValue = if (canScrollTagsRight) 1f else 0f,
+                    animationSpec = tween(220),
+                    label = "hub_card_tags_right_fade",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .fadeHorizontalEdges(
+                            leftProgress = { leftTagFade.value },
+                            rightProgress = { rightTagFade.value },
+                            fadeWidthDp = 28.dp,
+                        )
+                        .horizontalScroll(tagScrollState),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     resolvedTagNames.forEach { tagName ->
@@ -2096,6 +2408,9 @@ fun CharacterInspectorSheet(
     onUpdateVoice: ((Uuid?) -> Unit)? = null,
     onDismiss: () -> Unit,
     onStartChat: () -> Unit,
+    onOpenCreator: (String) -> Unit = {},
+    enableJanitorHub: Boolean = true,
+    onUpdateCreator: ((String) -> Unit)? = null,
     onEdit: () -> Unit,
     onViewCreatorNotes: () -> Unit,
     onDuplicate: () -> Unit = {},
@@ -2146,10 +2461,12 @@ fun CharacterInspectorSheet(
                     onBackground = Color(0xFFF2F2F7),
                 )
             ) {
+                var sheetViewportHeightPx by remember { mutableIntStateOf(0) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight()
+                        .onSizeChanged { if (it.height > 0) sheetViewportHeightPx = it.height }
                 ) {
             val scrollState = rememberScrollState()
             Column(
@@ -2172,6 +2489,7 @@ fun CharacterInspectorSheet(
                                     else -> null
                                 }
                                 if (!url.isNullOrBlank()) {
+                                    haptics.perform(HapticPattern.Tick)
                                     viewerImageUrls = listOf(url)
                                     viewerCurrentPage = 0
                                     viewerOpen = true
@@ -2231,15 +2549,133 @@ fun CharacterInspectorSheet(
                         color = contentTextColor
                     )
                     if (!assistant.creator.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Created by ${assistant.creator.truncateCreator(10)}",
-                            fontSize = 13.5.sp,
-                            color = Color(0xFFA0A0A8)
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val rawCreator = assistant.creator.trim()
+                        val isJanitorLink = rawCreator.contains("janitorai.com/", ignoreCase = true)
+                        val inspectorPrefs = remember(context) {
+                            context.getSharedPreferences("character_hub_prefs", android.content.Context.MODE_PRIVATE)
+                        }
+                        val cachedDeleted = remember(rawCreator) {
+                            me.lucid.domchat.ui.pages.setting.CreatorResolutionCache.get(rawCreator) is me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Deleted ||
+                                inspectorPrefs.getStringSet("deleted_creator_urls", emptySet()).orEmpty().contains(rawCreator)
+                        }
+                        val parsedCreator = remember(rawCreator) {
+                            me.lucid.domchat.ui.pages.setting.parseCreatorReference(rawCreator)
+                        }
+                        val inspectorHttpClient: me.lucid.common.platform.PlatformHttpClient = koinInject()
+                        var backendResolution by remember(assistant.id, rawCreator) {
+                            mutableStateOf(
+                                me.lucid.domchat.ui.pages.setting.CreatorResolutionCache.get(rawCreator)
+                                    ?: if (cachedDeleted) me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Deleted else null
+                            )
+                        }
+                        var isResolvingCreator by remember(assistant.id, rawCreator) {
+                            mutableStateOf(enableJanitorHub && isJanitorLink && backendResolution == null)
+                        }
+                        LaunchedEffect(assistant.id, rawCreator, enableJanitorHub) {
+                            if (enableJanitorHub && isJanitorLink && backendResolution == null) {
+                                isResolvingCreator = true
+                                val res = me.lucid.domchat.ui.pages.setting.resolveJanitorCreatorStatus(
+                                    rawCreator = rawCreator,
+                                    httpClient = inspectorHttpClient,
+                                )
+                                backendResolution = res
+                                isResolvingCreator = false
+                                when (res) {
+                                    is me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Resolved -> {
+                                        if (res.target.name.isNotBlank()) {
+                                            onUpdateCreator?.invoke(res.target.name)
+                                        }
+                                    }
+                                    me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Deleted -> {
+                                        val deletedSet = inspectorPrefs.getStringSet("deleted_creator_urls", emptySet()).orEmpty().toMutableSet()
+                                        if (deletedSet.add(rawCreator)) {
+                                            inspectorPrefs.edit().putStringSet("deleted_creator_urls", deletedSet).apply()
+                                        }
+                                    }
+                                    me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Unavailable -> Unit
+                                }
+                            }
+                        }
+
+                        val isCreatorDeleted = backendResolution is me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Deleted
+                        val resolvedTarget = (backendResolution as? me.lucid.domchat.ui.pages.setting.CreatorBackendResolution.Resolved)?.target
+                        val sheetDismissForCreator = LocalSheetDismiss.current
+
+                        val creatorDisplayName = when {
+                            resolvedTarget != null && resolvedTarget.name.isNotBlank() -> resolvedTarget.name
+                            isResolvingCreator -> "Resolving creator..."
+                            else -> parsedCreator.name.ifBlank { rawCreator }
+                        }
+                        val canOpenCreator = enableJanitorHub && !isResolvingCreator && !isCreatorDeleted
+                        Surface(
+                            onClick = {
+                                if (canOpenCreator) {
+                                    haptics.perform(HapticPattern.Pop)
+                                    onOpenCreator(resolvedTarget?.name?.takeIf { it.isNotBlank() } ?: rawCreator)
+                                    sheetDismissForCreator?.invoke() ?: onDismiss()
+                                }
+                            },
+                            enabled = canOpenCreator,
+                            shape = RoundedCornerShape(10.dp),
+                            color = cardBgColor,
+                            border = BorderStroke(0.5.dp, cardBorderColor),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (isCreatorDeleted) {
+                                    Text(
+                                        text = "Created by ",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Rounded.Block,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFF453A),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Deleted",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFFFF453A),
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.22f),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (isResolvingCreator) creatorDisplayName else "Created by $creatorDisplayName",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = if (isResolvingCreator) 0.65f else 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (canOpenCreator) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.55f),
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     val introsCount = assistant.alternateGreetings.size + 1
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -2282,6 +2718,68 @@ fun CharacterInspectorSheet(
                         }
                     }
 
+                    // Token stats row matching JAI Hub inspector (Permanent / Temporary / Total Tokens)
+                    val permTokens = remember(assistant.systemPrompt, assistant.scenario, assistant.exampleDialogue) {
+                        val permChars = assistant.systemPrompt.length +
+                            assistant.scenario.orEmpty().length +
+                            assistant.exampleDialogue.orEmpty().length
+                        if (permChars > 0) (permChars / 4).coerceAtLeast(1) else 0
+                    }
+                    val tempTokens = remember(assistant.firstMessage, assistant.presetMessages) {
+                        val fmText = assistant.firstMessage.ifBlank {
+                            assistant.presetMessages.firstOrNull()?.toText().orEmpty()
+                        }
+                        if (fmText.isNotBlank()) (fmText.length / 4).coerceAtLeast(1) else 0
+                    }
+                    val totalTokens = permTokens + tempTokens
+                    if (totalTokens > 0 || permTokens > 0 || tempTokens > 0) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                "Permanent" to permTokens,
+                                "Temporary" to tempTokens,
+                                "Total Tokens" to totalTokens,
+                            ).forEach { (label, count) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cardBgColor,
+                                    border = BorderStroke(0.5.dp, cardBorderColor),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        val formatted = when {
+                                            count <= 0 -> "N/A"
+                                            label == "Total Tokens" -> "$count"
+                                            else -> "~$count"
+                                        }
+                                        Text(
+                                            text = formatted,
+                                            fontSize = 13.sp,
+                                            lineHeight = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            color = Color.White.copy(alpha = 0.56f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Horizontal scrollable tag pill row — resolves names from settings.assistantTags
                     val resolvedSheetTags = assistant.tags.mapNotNull { tagId ->
                         settings?.assistantTags?.find { it.id == tagId }?.name?.takeIf { name ->
@@ -2289,7 +2787,7 @@ fun CharacterInspectorSheet(
                         }
                     }.distinct()
                     if (resolvedSheetTags.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = "Tags",
                             fontSize = 13.sp,
@@ -2331,7 +2829,7 @@ fun CharacterInspectorSheet(
                     if (creatorNotesBlurb.isNotBlank()) {
                         val firstPara = creatorNotesBlurb.split("\n\n").firstOrNull()?.trim().orEmpty()
                         if (firstPara.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = firstPara,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -2342,34 +2840,168 @@ fun CharacterInspectorSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(22.dp))
 
-                    // Primary Action Buttons: Start Chat & Edit
+                    // Primary Action Buttons: Start Chat (matching Import/Follow/Block liquid wave, radial wipe & sparks) & Edit
+                    var startChatStage by remember(assistant.id) { mutableIntStateOf(0) } // 0 = idle, 1 = preparing, 2 = ready
+                    val isLaunchingChat = startChatStage != 0
+                    val startChatScale by animateFloatAsState(
+                        targetValue = when (startChatStage) {
+                            1 -> 0.978f
+                            2 -> 1.015f
+                            else -> 1f
+                        },
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 200f),
+                        label = "StartChatButtonScale",
+                    )
+                    val startChatRadialWipe = remember(assistant.id) { Animatable(0f) }
+                    val startChatSparks = remember(assistant.id) { Animatable(0f) }
+                    val startChatWaveTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "start_chat_wave")
+                    val startChatWavePos by startChatWaveTransition.animateFloat(
+                        initialValue = -0.4f,
+                        targetValue = 1.6f,
+                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                            animation = tween(1450, easing = androidx.compose.animation.core.LinearEasing),
+                            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+                        ),
+                        label = "start_chat_wave_pos",
+                    )
+                    LaunchedEffect(startChatStage) {
+                        if (startChatStage == 2) {
+                            startChatRadialWipe.snapTo(0f)
+                            startChatSparks.snapTo(0f)
+                            launch {
+                                startChatRadialWipe.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+                            }
+                            launch {
+                                delay(120)
+                                startChatSparks.animateTo(1f, tween(760, easing = FastOutSlowInEasing))
+                            }
+                        } else if (startChatStage == 0) {
+                            startChatRadialWipe.snapTo(0f)
+                            startChatSparks.snapTo(0f)
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                haptics.perform(HapticPattern.Pop)
-                                onStartChat()
-                            },
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(14.dp)
+                                .height(48.dp)
+                                .graphicsLayer {
+                                    scaleX = startChatScale
+                                    scaleY = startChatScale
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .clickable(enabled = !isLaunchingChat) {
+                                    startChatStage = 1
+                                    haptics.perform(HapticPattern.Pop)
+                                    scope.launch {
+                                        // Smooth liquid-wave prepare phase matching Import/Follow/Block cadence
+                                        delay(520)
+                                        startChatStage = 2
+                                        // Let the radial emerald bloom & micro sparks play out richly before entering chat
+                                        delay(680)
+                                        onStartChat()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Chat, contentDescription = null, tint = Color.Black, modifier = Modifier.size(19.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Start Chat", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            // Continuous translucent wave while preparing + radial emerald burst & micro sparks on ready
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                if (startChatStage == 1) {
+                                    val cx = startChatWavePos * size.width
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.08f),
+                                                Color.Black.copy(alpha = 0.16f),
+                                                Color.Black.copy(alpha = 0.08f),
+                                                Color.Transparent,
+                                            ),
+                                            start = androidx.compose.ui.geometry.Offset(cx - size.width * 0.3f, 0f),
+                                            end = androidx.compose.ui.geometry.Offset(cx + size.width * 0.3f, size.height),
+                                        )
+                                    )
+                                }
+                                val wipe = startChatRadialWipe.value
+                                if (wipe > 0.001f) {
+                                    val origin = androidx.compose.ui.geometry.Offset(size.width * 0.38f, size.height * 0.5f)
+                                    val maxR = kotlin.math.hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
+                                    drawCircle(
+                                        color = Color(0xFF1E7E34),
+                                        radius = maxR * wipe,
+                                        center = origin,
+                                    )
+                                }
+                                val sp = startChatSparks.value
+                                if (sp in 0.02f..0.98f) {
+                                    val origin = androidx.compose.ui.geometry.Offset(size.width * 0.38f, size.height * 0.5f)
+                                    val sparkAlpha = (1f - sp).coerceIn(0f, 1f) * 0.85f
+                                    val angles = listOf(-45.0, -135.0, 35.0, 145.0)
+                                    angles.forEach { deg ->
+                                        val rad = Math.toRadians(deg)
+                                        val dist = 12f + 26f * sp
+                                        val px = origin.x + (kotlin.math.cos(rad) * dist).toFloat()
+                                        val py = origin.y + (kotlin.math.sin(rad) * dist).toFloat()
+                                        drawCircle(
+                                            color = Color.White.copy(alpha = sparkAlpha),
+                                            radius = (2.6f * (1f - sp * 0.5f)).coerceAtLeast(0.8f),
+                                            center = androidx.compose.ui.geometry.Offset(px, py),
+                                        )
+                                    }
+                                }
+                            }
+                            AnimatedContent(
+                                targetState = startChatStage,
+                                transitionSpec = {
+                                    fadeIn(tween(340, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(240))
+                                },
+                                label = "StartChatLabelTransition",
+                            ) { stage ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    when (stage) {
+                                        1 -> {
+                                            me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.Black,
+                                            )
+                                            Spacer(modifier = Modifier.width(9.dp))
+                                            Text("Opening Chat...", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                        }
+                                        2 -> {
+                                            me.lucid.domchat.ui.motion.AnimatedCheckmarkPath(
+                                                modifier = Modifier.size(19.dp),
+                                                color = Color.White,
+                                                strokeWidth = 2.4.dp,
+                                                durationMs = 540,
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Let's Go!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        }
+                                        else -> {
+                                            Icon(Icons.Rounded.Chat, contentDescription = null, tint = Color.Black, modifier = Modifier.size(19.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Start Chat", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Surface(
-                            onClick = onEdit,
+                            onClick = {
+                                haptics.perform(HapticPattern.Pop)
+                                onEdit()
+                            },
                             shape = RoundedCornerShape(14.dp),
                             color = Color(0xFF000000),
                             border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
@@ -2391,7 +3023,10 @@ fun CharacterInspectorSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            onClick = onExport,
+                            onClick = {
+                                haptics.perform(HapticPattern.Tick)
+                                onExport()
+                            },
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF000000),
                             border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
@@ -2411,7 +3046,10 @@ fun CharacterInspectorSheet(
                         }
 
                         Surface(
-                            onClick = onDuplicate,
+                            onClick = {
+                                haptics.perform(HapticPattern.Pop)
+                                onDuplicate()
+                            },
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF000000),
                             border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
@@ -2432,7 +3070,10 @@ fun CharacterInspectorSheet(
 
                         val isDefaultGenerical = assistant.id == me.lucid.domchat.data.datastore.DEFAULT_ASSISTANT_ID
                         Button(
-                            onClick = onDelete,
+                            onClick = {
+                                haptics.perform(HapticPattern.Tick)
+                                onDelete()
+                            },
                             enabled = !isDefaultGenerical,
                             modifier = Modifier.height(40.dp),
                             shape = RoundedCornerShape(12.dp),
@@ -2507,7 +3148,8 @@ fun CharacterInspectorSheet(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     // TABS: 0: Notes, 1: Personality, 2: Greetings, 3: Lorebooks (when attached)
-                    var selectedTab by remember { mutableIntStateOf(0) }
+                    var selectedTab by rememberSaveable(assistant.id) { mutableIntStateOf(0) }
+                    var activeGreetingIndex by rememberSaveable(assistant.id) { mutableIntStateOf(0) }
                     val tabTitles = listOf("Notes", "Personality", "Greetings") + (if (hasAttachedLorebooks) listOf("Lorebooks") else emptyList())
 
                     LaunchedEffect(tabTitles) {
@@ -2516,51 +3158,43 @@ fun CharacterInspectorSheet(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(cardBgColor)
-                            .border(0.5.dp, cardBorderColor, RoundedCornerShape(14.dp))
-                            .padding(4.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        tabTitles.forEachIndexed { index, title ->
-                            val isSelected = selectedTab == index
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            Color.White.copy(alpha = 0.16f)
-                                        } else Color.Transparent
-                                    )
-                                    .clickable { selectedTab = index }
-                                    .padding(horizontal = 4.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) contentTextColor else contentTextColor.copy(alpha = 0.6f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    me.lucid.domchat.ui.motion.LiquidGlassSegmentedTabs(
+                        tabs = tabTitles,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        height = 42.dp,
+                        fontSize = 13.sp,
+                        containerCornerRadius = 14.dp,
+                        thumbCornerRadius = 10.dp,
+                        containerColor = cardBgColor,
+                        thumbColor = Color(0xFF000000),
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val minTabFloorDp = with(LocalDensity.current) {
+                        if (scrollState.value > 0 && sheetViewportHeightPx > 0) {
+                            (sheetViewportHeightPx - 120).coerceAtLeast(0).toDp()
+                        } else {
+                            0.dp
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = minTabFloorDp),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
                     AnimatedContent(
                         targetState = selectedTab,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.TopStart,
                         transitionSpec = {
                             val isForward = targetState > initialState
                             (fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(220)) { width -> if (isForward) width / 4 else -width / 4 }) togetherWith
-                                (fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(180)) { width -> if (isForward) -width / 4 else width / 4 })
+                                (fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(180)) { width -> if (isForward) -width / 4 else width / 4 }) using
+                                SizeTransform(clip = false)
                         },
                         label = "CharacterHubTabsContent"
                     ) { tab ->
@@ -2577,24 +3211,38 @@ fun CharacterInspectorSheet(
                                 ) {
                                     val notes = assistant.creatorNotes?.trim().orEmpty()
                                     if (notes.isNotBlank()) {
-                                        val hasHtml = remember(notes) {
-                                            notes.contains("<p", ignoreCase = true) ||
-                                            notes.contains("<div", ignoreCase = true) ||
-                                            notes.contains("<img", ignoreCase = true) ||
-                                            notes.contains("<span", ignoreCase = true) ||
-                                            notes.contains("<center", ignoreCase = true) ||
-                                            notes.contains("<h1", ignoreCase = true) ||
-                                            notes.contains("<h2", ignoreCase = true) ||
-                                            notes.contains("<h3", ignoreCase = true) ||
-                                            notes.contains("<br", ignoreCase = true) ||
-                                            notes.contains("<hr", ignoreCase = true)
+                                        val hasRichCss = remember(notes) {
+                                            RichHtmlDetector.isRichStyledHtmlBlock(notes) ||
+                                                notes.contains("<style", ignoreCase = true)
                                         }
-                                        if (hasHtml) {
-                                            SimpleHtmlBlock(html = notes)
-                                        } else {
-                                            MarkdownBlock(
-                                                content = notes
-                                            )
+                                        val hasHtml = remember(notes) {
+                                            hasRichCss ||
+                                                notes.contains("<p", ignoreCase = true) ||
+                                                notes.contains("<div", ignoreCase = true) ||
+                                                notes.contains("<img", ignoreCase = true) ||
+                                                notes.contains("<span", ignoreCase = true) ||
+                                                notes.contains("<center", ignoreCase = true) ||
+                                                notes.contains("<h1", ignoreCase = true) ||
+                                                notes.contains("<h2", ignoreCase = true) ||
+                                                notes.contains("<h3", ignoreCase = true) ||
+                                                notes.contains("<br", ignoreCase = true) ||
+                                                notes.contains("<hr", ignoreCase = true)
+                                        }
+                                        when {
+                                            hasRichCss -> {
+                                                RichHtmlCard(
+                                                    html = notes,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                            hasHtml -> {
+                                                SimpleHtmlBlock(html = notes)
+                                            }
+                                            else -> {
+                                                MarkdownBlock(
+                                                    content = notes
+                                                )
+                                            }
                                         }
                                     } else {
                                         Text(
@@ -2674,7 +3322,17 @@ fun CharacterInspectorSheet(
                                         )
                                     }
                                 } else {
-                                    var activeGreetingIndex by remember { mutableIntStateOf(0) }
+                                    val safeIndex = activeGreetingIndex.coerceIn(0, allGreetings.lastIndex)
+                                    val formattedGreetings = remember(allGreetings) {
+                                        allGreetings.map { raw ->
+                                            if (raw.isNotBlank()) {
+                                                formatRoleplayTextWithCdnImages(sanitizeHtml(raw))
+                                            } else {
+                                                ""
+                                            }
+                                        }
+                                    }
+                                    val greetingRowState = rememberLazyListState()
 
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         if (allGreetings.size > 1) {
@@ -2687,12 +3345,13 @@ fun CharacterInspectorSheet(
                                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                                             ) {
                                                 LazyRow(
+                                                    state = greetingRowState,
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    items(allGreetings.size) { idx ->
-                                                        val isGreetingSelected = activeGreetingIndex == idx
+                                                    items(allGreetings.size, key = { it }) { idx ->
+                                                        val isGreetingSelected = safeIndex == idx
                                                         Box(
                                                             modifier = Modifier
                                                                 .clip(RoundedCornerShape(8.dp))
@@ -2710,7 +3369,12 @@ fun CharacterInspectorSheet(
                                                                     } else cardBorderColor,
                                                                     RoundedCornerShape(8.dp)
                                                                 )
-                                                                .clickable { activeGreetingIndex = idx }
+                                                                .clickable {
+                                                                    if (idx != safeIndex) {
+                                                                        haptics.perform(HapticPattern.Tick)
+                                                                        activeGreetingIndex = idx
+                                                                    }
+                                                                }
                                                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                                         ) {
                                                             Text(
@@ -2725,17 +3389,23 @@ fun CharacterInspectorSheet(
                                             }
                                         }
 
-                                        val safeIndex = activeGreetingIndex.coerceIn(0, allGreetings.lastIndex)
                                         AnimatedContent(
                                             targetState = safeIndex,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.TopStart,
                                             transitionSpec = {
                                                 val direction = if (targetState > initialState) 1 else -1
-                                                (slideInHorizontally(animationSpec = tween(240)) { width -> width / 3 * direction } + fadeIn(animationSpec = tween(240))) togetherWith
-                                                    (slideOutHorizontally(animationSpec = tween(200)) { width -> -width / 3 * direction } + fadeOut(animationSpec = tween(200)))
+                                                (slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { width -> (width / 5) * direction } +
+                                                    fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                                    (slideOutHorizontally(animationSpec = tween(160, easing = FastOutSlowInEasing)) { width -> (-width / 5) * direction } +
+                                                        fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))) using
+                                                    SizeTransform(clip = false) { _, _ ->
+                                                        tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                                                    }
                                             },
                                             label = "greetings_carousel"
                                         ) { currentIdx ->
-                                            val greetingText = allGreetings.getOrNull(currentIdx).orEmpty()
+                                            val greetingContent = formattedGreetings.getOrNull(currentIdx).orEmpty()
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -2744,11 +3414,9 @@ fun CharacterInspectorSheet(
                                                     .border(0.5.dp, cardBorderColor, RoundedCornerShape(16.dp))
                                                     .padding(16.dp)
                                             ) {
-                                                if (greetingText.isNotBlank()) {
+                                                if (greetingContent.isNotBlank()) {
                                                     MarkdownBlock(
-                                                        content = formatRoleplayTextWithCdnImages(
-                                                            sanitizeHtml(greetingText)
-                                                        )
+                                                        content = greetingContent
                                                     )
                                                 } else {
                                                     Text(
@@ -2856,6 +3524,7 @@ fun CharacterInspectorSheet(
                                                             // Detach button
                                                             OutlinedButton(
                                                                 onClick = {
+                                                                    haptics.perform(HapticPattern.Tick)
                                                                     lorebookToDetach = lorebook
                                                                     showDetachConfirm = true
                                                                 },
@@ -2879,6 +3548,7 @@ fun CharacterInspectorSheet(
                                         // Attach new lorebooks button
                                         Button(
                                             onClick = {
+                                                haptics.perform(HapticPattern.Pop)
                                                 showAttachLorebookDialog = true
                                             },
                                             modifier = Modifier.fillMaxWidth(),
@@ -2904,6 +3574,7 @@ fun CharacterInspectorSheet(
                                 }
                             }
                         }
+                    }
                     }
 
                     Spacer(modifier = Modifier.height(36.dp))
@@ -3145,16 +3816,23 @@ fun CharacterInspectorSheet(
 
     // Image Viewer Dialog - Swipeable Embedded Image Viewer
     if (viewerOpen && viewerImageUrls.isNotEmpty()) {
+        val dismissViewer: () -> Unit = {
+            haptics.perform(HapticPattern.Tick)
+            viewerOpen = false
+        }
         Dialog(
-            onDismissRequest = { viewerOpen = false },
+            onDismissRequest = dismissViewer,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            LaunchedEffect(Unit) {
+                haptics.perform(HapticPattern.Pop)
+            }
             val viewerPagerState = rememberPagerState(initialPage = viewerCurrentPage.coerceIn(0, (viewerImageUrls.size - 1).coerceAtLeast(0))) { viewerImageUrls.size }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.95f))
-                    .clickable { viewerOpen = false },
+                    .clickable { dismissViewer() },
             ) {
                 HorizontalPager(
                     state = viewerPagerState,
@@ -3188,7 +3866,7 @@ fun CharacterInspectorSheet(
                 }
                 // Close button top-end
                 Surface(
-                    onClick = { viewerOpen = false },
+                    onClick = dismissViewer,
                     shape = CircleShape,
                     color = Color(0xFF000000),
                     border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
@@ -3383,19 +4061,23 @@ private fun GroupTabsRow(
     onOpenReorder: () -> Unit = {},
 ) {
     // Stable display order: persisted order first, then any groups not yet recorded.
-    val orderedGroups = (groupOrder.filter { it in groupNames } + groupNames.keys.filter { it !in groupOrder }).toList()
+    val haptics = rememberPremiumHaptics()
+    val orderedGroups = remember(groupOrder, groupNames) {
+        (groupOrder.filter { it in groupNames } + groupNames.keys.filter { it !in groupOrder }).toList()
+    }
     var longPressedGroupId by remember { mutableStateOf<String?>(null) }
     var renameDraft by remember { mutableStateOf("") }
 
     val activeGroupBorder = remember {
         BorderStroke(
-            0.5.dp,
+            0.9.dp,
             LiquidGlassTokens.SpecularBorderBrush
         )
     }
     val inactiveGroupBorder = remember {
         BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
     }
+    val pillShape = remember { RoundedCornerShape(20.dp) }
 
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -3403,15 +4085,24 @@ private fun GroupTabsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // "All" tab
-        item(key = "__all_group__") {
+        item(key = "__all_group__", contentType = "group_tab") {
             val allLabel = "All"
             val isAllSelected = selectedGroupId == null
+            val textColor by animateColorAsState(
+                targetValue = if (isAllSelected) Color.White else Color.White.copy(alpha = 0.62f),
+                animationSpec = tween(260),
+                label = "all_tab_color",
+            )
             Surface(
-                onClick = { onGroupSelected(null) },
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Transparent,
+                onClick = {
+                    haptics.perform(HapticPattern.Pop)
+                    onGroupSelected(null)
+                },
+                shape = pillShape,
+                color = Color(0xFF000000),
                 border = if (isAllSelected) activeGroupBorder else inactiveGroupBorder,
-                modifier = if (isInitialized) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
+                modifier = (if (isInitialized) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier)
+                    .clip(pillShape)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -3420,25 +4111,35 @@ private fun GroupTabsRow(
                     Text(
                         text = allLabel,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor
                     )
                 }
             }
         }
 
         // Custom group tabs (long-press opens the group action menu)
-        items(orderedGroups, key = { it }) { groupId ->
+        items(orderedGroups, key = { it }, contentType = { "group_tab" }) { groupId ->
             val label = groupNames[groupId] ?: "Group"
             val isSelected = selectedGroupId == groupId
+            val textColor by animateColorAsState(
+                targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.62f),
+                animationSpec = tween(260),
+                label = "group_tab_color_$groupId",
+            )
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Transparent,
+                shape = pillShape,
+                color = Color(0xFF000000),
                 border = if (isSelected) activeGroupBorder else inactiveGroupBorder,
                 modifier = (if (isInitialized) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier)
+                    .clip(pillShape)
                     .combinedClickable(
-                        onClick = { onGroupSelected(groupId) },
+                        onClick = {
+                            haptics.perform(HapticPattern.Pop)
+                            onGroupSelected(groupId)
+                        },
                         onLongClick = {
+                            haptics.perform(HapticPattern.Thud)
                             longPressedGroupId = groupId
                             renameDraft = label
                         }
@@ -3451,21 +4152,25 @@ private fun GroupTabsRow(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor
                     )
                 }
             }
         }
 
         // "+ New" tab
-        item(key = "__new_group__") {
+        item(key = "__new_group__", contentType = "group_tab_new") {
             Surface(
-                onClick = onNewGroup,
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Transparent,
-                border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
-                modifier = if (isInitialized) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
+                onClick = {
+                    haptics.perform(HapticPattern.Pop)
+                    onNewGroup()
+                },
+                shape = pillShape,
+                color = Color(0xFF000000),
+                border = inactiveGroupBorder,
+                modifier = (if (isInitialized) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier)
+                    .clip(pillShape)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -3694,7 +4399,7 @@ private fun GroupReorderSheet(
                     state = lazyListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 24f)
+                        .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 40f, edgeColor = Color(0xFF000000))
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -3889,6 +4594,7 @@ private fun CharacterActionPopover(
     onDeleteGroup: (String) -> Unit
 ) {
     if (!visible) return
+    val haptics = rememberPremiumHaptics()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -4022,7 +4728,10 @@ private fun CharacterActionPopover(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
-                                    onClick = { isExporting = true },
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        isExporting = true
+                                    },
                                     shape = RoundedCornerShape(16.dp),
                                     color = Color.Transparent,
                                     modifier = Modifier
@@ -4109,7 +4818,10 @@ private fun CharacterActionPopover(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    IconButton(onClick = { isExporting = false }) {
+                                    IconButton(onClick = {
+                                        haptics.perform(HapticPattern.Tick)
+                                        isExporting = false
+                                    }) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                             contentDescription = "Back",
@@ -4125,7 +4837,10 @@ private fun CharacterActionPopover(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = onDismiss) {
+                                IconButton(onClick = {
+                                    haptics.perform(HapticPattern.Tick)
+                                    onDismiss()
+                                }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                                 }
                             }
@@ -4141,6 +4856,7 @@ private fun CharacterActionPopover(
                             // Option 1: SillyTavern PNG
                             Surface(
                                 onClick = {
+                                    haptics.perform(HapticPattern.Pop)
                                     onExportPng()
                                     onDismiss()
                                 },
@@ -4205,6 +4921,7 @@ private fun CharacterActionPopover(
                             // Option 2: JSON
                             Surface(
                                 onClick = {
+                                    haptics.perform(HapticPattern.Pop)
                                     onExportJson()
                                     onDismiss()
                                 },

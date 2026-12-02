@@ -170,24 +170,14 @@ private fun SliderSettingCard(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        if (valueText.isNotEmpty()) {
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
         DomChatSlider(
             value = value,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
-            steps = steps
+            steps = steps,
+            label = title,
+            valueText = valueText.takeIf { it.isNotEmpty() },
         )
         Text(
             text = description,

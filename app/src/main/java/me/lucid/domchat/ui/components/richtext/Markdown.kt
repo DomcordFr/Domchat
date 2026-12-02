@@ -555,11 +555,14 @@ private fun ensureReadableContrast(color: Color): Color {
     }
 }
 
+private val CLASS_ATTR_REGEX = Regex("""class\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
 internal fun resolveInlineHtmlStyle(
     tagName: String,
     attrsString: String,
     colorScheme: ColorScheme,
-    rpStyleRules: List<RpStyleRule>
+    rpStyleRules: List<RpStyleRule>,
+    cssClassStyles: Map<String, Map<String, String>> = emptyMap(),
 ): SpanStyle? {
     return when (tagName) {
         "mark" -> {
@@ -639,7 +642,25 @@ internal fun resolveInlineHtmlStyle(
         }
 
         "span" -> {
-            val css = parseInlineCssStyles(attrsString)
+            val classCss = if (cssClassStyles.isNotEmpty()) {
+                val classNames = CLASS_ATTR_REGEX.find(attrsString)?.groupValues?.get(1)
+                    ?.split(Regex("\\s+"))
+                    ?.map { it.trim().lowercase() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+                buildMap<String, String> {
+                    classNames.forEach { cls ->
+                        cssClassStyles[cls]?.let { putAll(it) }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            val css = if (classCss.isEmpty()) {
+                parseInlineCssStyles(attrsString)
+            } else {
+                classCss + parseInlineCssStyles(attrsString)
+            }
             val color = css["color"]?.let { parseColorSafe(it) }
             val bg = css["background-color"]?.let { parseColorSafe(it) } ?: css["background"]?.let { parseColorSafe(it) }
             val fontWeight = when (css["font-weight"]?.lowercase()) {
@@ -683,6 +704,7 @@ private const val POP_DIRECTIONAL_ISOLATE = '\u2069'
  * CompositionLocal for RP style rules - enables color customization throughout the markdown tree
  */
 val LocalRpStyleRules = compositionLocalOf<List<RpStyleRule>> { emptyList() }
+private val LocalMarkdownCssClassRules = compositionLocalOf<Map<String, Map<String, String>>> { emptyMap() }
 
 @Stable
 internal class StreamingRevealState {
@@ -737,12 +759,57 @@ private fun getRpColor(pattern: String): Color? {
 // Standard markdown patterns that are handled by the AST parser
 private val STANDARD_PATTERNS = setOf(
     "*", "**", "~~", "`", "#", "##", "###", "####", "#####", "######", ">",
-    "==", "++", "<mark>", "<u>"
+    "==", "++", "<mark>", "<u>", "plain"
 )
 
 private val INLINE_BOLD_ITALIC_REGEX = Regex("""\*\*\*([^*\n]+?)\*\*\*""")
 private val INLINE_BOLD_REGEX = Regex("""\*\*([^*\n]+?)\*\*""")
+private val QUOTED_DIALOGUE_REGEX = Regex(""""([^\n"]+(?:\n[^\n"]+)*)"|“([^\n”]+(?:\n[^\n”]+)*)”""")
 private val customRpRegexCache = LruCache<String, Regex>(128)
+
+/**
+ * Applies the Quote RP color across both straight ("...") and curly (“...”) quoted spans
+ * in an already-built paragraph AnnotatedString, while preserving any explicit inner rule
+ * or link/code colors inside the quote.
+ */
+internal fun applyQuotedDialogueRpStyle(
+    built: AnnotatedString,
+    rpStyleRules: List<RpStyleRule>,
+): AnnotatedString {
+    if (built.isEmpty()) return built
+    val quoteRule = rpStyleRules.find { it.enabled && (it.pattern == "\"" || it.pattern == "“" || it.pattern == "”") }
+        ?: return built
+    val quoteColor = runCatching { Color(android.graphics.Color.parseColor(quoteRule.colorHex)) }
+        .getOrNull()
+        ?: return built
+    val matches = QUOTED_DIALOGUE_REGEX.findAll(built.text).toList()
+    if (matches.isEmpty()) return built
+
+    val explicitColorRanges = built.spanStyles
+        .filter { it.item.color != Color.Unspecified }
+        .map { it.start to it.end }
+        .sortedBy { it.first }
+
+    val builder = AnnotatedString.Builder(built)
+    val quoteStyle = SpanStyle(color = quoteColor)
+    for (match in matches) {
+        val rangeStart = match.range.first
+        val rangeEnd = match.range.last + 1
+        var cursor = rangeStart
+        for ((coloredStart, coloredEnd) in explicitColorRanges) {
+            if (coloredEnd <= cursor) continue
+            if (coloredStart >= rangeEnd) break
+            if (coloredStart > cursor) {
+                builder.addStyle(quoteStyle, cursor, coloredStart.coerceAtMost(rangeEnd))
+            }
+            cursor = maxOf(cursor, coloredEnd)
+        }
+        if (cursor < rangeEnd) {
+            builder.addStyle(quoteStyle, cursor, rangeEnd)
+        }
+    }
+    return builder.toAnnotatedString()
+}
 
 private fun getCachedCustomRpRegex(pattern: String): Regex {
     customRpRegexCache[pattern]?.let { return it }
@@ -763,7 +830,9 @@ private fun AnnotatedString.Builder.appendTextWithCustomPatterns(
     val strongRule = rpStyleRules.find { it.pattern == "**" && it.enabled }
     val strongColor = strongRule?.let { runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }.getOrNull() }
 
-    val customRules = rpStyleRules.filter { it.enabled && it.pattern !in STANDARD_PATTERNS }
+    val customRules = rpStyleRules.filter {
+        it.enabled && it.pattern !in STANDARD_PATTERNS && it.pattern != "\"" && it.pattern != "“" && it.pattern != "”"
+    }
     
     // Quick exit if neither custom patterns nor bold markdown delimiters exist
     if (customRules.isEmpty() && !text.contains("**")) {
@@ -1007,15 +1076,21 @@ fun MarkdownBlock(
     paragraphSpacing: Dp = 4.dp,
     streamingTextReveal: Boolean = false,
     freshReveal: Boolean = false,
+    oneShotReveal: Boolean = false,
     workspaceId: String? = null,
     displaySetting: DisplaySetting? = null,
     onRevealComplete: (() -> Unit)? = null,
     onExpandedStreamingCodeBlockChanged: (() -> Unit)? = null,
+    onStreamingRevealTick: (() -> Unit)? = null,
     onClickCitation: (String) -> Unit = {}
 ) {
     // Read rpStyleRules and streaming animation settings (honoring assistant overrides if provided)
     val effectiveDisplay = displaySetting ?: LocalDisplaySetting.current
     val rpStyleRules = effectiveDisplay.rpStyleRules
+    val plainTextColor = remember(rpStyleRules) {
+        rpStyleRules.find { it.pattern == "plain" && it.enabled }?.let { parseColorSafe(it.colorHex) }
+    }
+    val effectiveTextStyle = if (plainTextColor != null) style.copy(color = plainTextColor) else style
     val fadeInEnabled = effectiveDisplay.enableStreamingFadeIn
     val fadeDurationMs = effectiveDisplay.streamingFadeDurationMs.coerceIn(100, 1500)
     val continuousFlow = effectiveDisplay.streamingContinuousFlow
@@ -1043,7 +1118,7 @@ fun MarkdownBlock(
     streamingPresentation.continuousFlow = continuousFlow
     streamingPresentation.speedScale = speedScale
     var displayContent by remember { mutableStateOf(if (startEmptyForFreshReveal) "" else content) }
-    var settleRanges by remember { mutableStateOf(emptyList<StreamingSettleRange>()) }
+    val revealState = remember { StreamingRevealState() }
     val streamingFrameMillis = remember { mutableLongStateOf(0L) }
     var isDrainingFinish by remember { mutableStateOf(false) }
     var wasStreaming by remember { mutableStateOf(streamingTextReveal) }
@@ -1102,6 +1177,8 @@ fun MarkdownBlock(
 
     val (preprocessed, astTree) = data
     val blockDirection = rememberContentDirection(preprocessed)
+    var finishRanges by remember { mutableStateOf(emptyList<StreamingSettleRange>()) }
+    var finishActive by remember { mutableStateOf(false) }
 
     LaunchedEffect(content, streamingTextReveal, freshReveal) {
         val now = withFrameMillis { it }
@@ -1114,34 +1191,47 @@ fun MarkdownBlock(
                 streamingPresentation.acceptRawContent(content, now)
                 return@LaunchedEffect
             }
-            if (!isDrainingFinish) {
-                streamingPresentation.snapTo(content)
-                displayContent = streamingPresentation.displayContent
-                settleRanges = emptyList()
-                wasStreaming = false
-                onRevealComplete?.invoke()
+            if (isDrainingFinish) {
+                if (content.startsWith(displayContent) && displayContent.length < content.length) {
+                    streamingPresentation.acceptRawContent(content, now)
+                    return@LaunchedEffect
+                }
+                isDrainingFinish = false
+                streamingPresentation.isDrainingFinish = false
             }
+            streamingPresentation.snapTo(content)
+            displayContent = streamingPresentation.displayContent
+            val currentRanges = revealState.rangesState.value
+            if (wasStreaming && currentRanges.isNotEmpty() && !oneShotReveal) {
+                finishRanges = currentRanges
+                finishActive = true
+            } else {
+                finishRanges = emptyList()
+                finishActive = false
+            }
+            revealState.rangesState.value = emptyList()
+            wasStreaming = false
+            onRevealComplete?.invoke()
             return@LaunchedEffect
         }
 
         wasStreaming = true
         isDrainingFinish = false
         streamingPresentation.isDrainingFinish = false
-        if (freshReveal) {
+        if (freshReveal && displayContent.isEmpty()) {
             streamingPresentation.resetForFreshReveal(content, now)
         } else {
             streamingPresentation.acceptRawContent(content, now)
         }
         displayContent = streamingPresentation.displayContent
-        settleRanges = streamingPresentation.settleRanges
+        revealState.rangesState.value = streamingPresentation.settleRanges
+        revealState.smoothedCharsPerSecond = streamingPresentation.smoothedCharsPerSecond
         streamingFrameMillis.longValue = now
         onExpandedStreamingCodeBlockChanged?.invoke()
+        onStreamingRevealTick?.invoke()
     }
 
     val isActivelyRevealing = streamingTextReveal || isDrainingFinish
-    var finishRanges by remember { mutableStateOf(emptyList<StreamingSettleRange>()) }
-    val finishNowMillis = remember { mutableLongStateOf(0L) }
-    var finishActive by remember { mutableStateOf(false) }
 
     LaunchedEffect(isActivelyRevealing) {
         if (!isActivelyRevealing) return@LaunchedEffect
@@ -1157,18 +1247,21 @@ fun MarkdownBlock(
             streamingFrameMillis.longValue = now
             if (changed) {
                 displayContent = streamingPresentation.displayContent
+                onStreamingRevealTick?.invoke()
                 if (displayContent.contains("```")) {
                     onExpandedStreamingCodeBlockChanged?.invoke()
                 }
             }
-            settleRanges = streamingPresentation.settleRanges
+            val currentRanges = streamingPresentation.settleRanges
+            revealState.rangesState.value = currentRanges
+            revealState.smoothedCharsPerSecond = streamingPresentation.smoothedCharsPerSecond
 
-            // Check if fresh reveal (user message) reached completion
-            if (freshReveal && streamingPresentation.displayContent == streamingPresentation.rawContent) {
+            // Check if one-shot reveal (e.g. user message) reached completion.
+            // Do not break during an active assistant stream, because more chunks will arrive.
+            if (oneShotReveal && streamingPresentation.displayContent == streamingPresentation.rawContent) {
                 wasStreaming = false
-                finishRanges = settleRanges
-                finishNowMillis.longValue = now
-                finishActive = settleRanges.isNotEmpty()
+                finishRanges = currentRanges
+                finishActive = currentRanges.isNotEmpty()
                 onRevealComplete?.invoke()
                 break
             }
@@ -1178,59 +1271,57 @@ fun MarkdownBlock(
                 isDrainingFinish = false
                 streamingPresentation.isDrainingFinish = false
                 wasStreaming = false
-                finishRanges = settleRanges
-                finishNowMillis.longValue = now
-                finishActive = settleRanges.isNotEmpty()
+                finishRanges = currentRanges
+                finishActive = currentRanges.isNotEmpty()
                 onRevealComplete?.invoke()
                 break
             }
         }
     }
 
-    // Keep the last non-empty settle ranges while revealing
-    var liveRanges by remember { mutableStateOf(emptyList<StreamingSettleRange>()) }
-    if (isActivelyRevealing && settleRanges.isNotEmpty()) {
-        liveRanges = settleRanges
-    }
-
     if (finishActive && !isActivelyRevealing) {
         LaunchedEffect(finishActive) {
+            revealState.rangesState.value = finishRanges
             while (finishActive && !isActivelyRevealing) {
                 val now = withFrameMillis { it }
-                finishNowMillis.longValue = now
+                streamingFrameMillis.longValue = now
                 if (finishRanges.none { now - it.revealedAtMillis < maxSettleDurationMillis }) {
                     finishActive = false
                     finishRanges = emptyList()
+                    revealState.rangesState.value = emptyList()
                     break
                 }
             }
         }
+    } else if (!isActivelyRevealing && !finishActive) {
+        revealState.rangesState.value = emptyList()
     }
 
-    val revealState = remember { StreamingRevealState() }
-    val revealRanges = if (isActivelyRevealing) settleRanges else finishRanges
-    val revealNowMillisState: State<Long> = if (isActivelyRevealing) streamingFrameMillis else finishNowMillis
+    revealState.nowMillisState = streamingFrameMillis
+    revealState.color = effectiveTextStyle.color.takeOrElse { Color.White }
+    revealState.blurEnabled = effectiveDisplay.enableBlurEffect
+    revealState.fadeInEnabled = fadeInEnabled
+    revealState.fadeDurationMs = fadeDurationMs
+    revealState.startAlpha = effectiveDisplay.streamingFadeStartAlpha
 
-    revealState.rangesState.value = revealRanges
-    if (revealRanges.isNotEmpty()) {
-        revealState.nowMillisState = revealNowMillisState
-        revealState.color = style.color.takeOrElse { Color.White }
-        revealState.smoothedCharsPerSecond = streamingPresentation.smoothedCharsPerSecond
-        revealState.blurEnabled = effectiveDisplay.enableBlurEffect
-        revealState.fadeInEnabled = fadeInEnabled
-        revealState.fadeDurationMs = fadeDurationMs
-        revealState.startAlpha = effectiveDisplay.streamingFadeStartAlpha
+    val cssClassStyles = remember(preprocessed) {
+        if (preprocessed.contains("<style", ignoreCase = true)) {
+            RichHtmlDetector.extractCssClassRules(preprocessed)
+        } else {
+            emptyMap()
+        }
     }
 
-    // Provide rpStyleRules to entire tree via CompositionLocal
+    // Provide rpStyleRules and cssClassStyles once to entire tree via CompositionLocal
     CompositionLocalProvider(
         LocalRpStyleRules provides rpStyleRules,
+        LocalMarkdownCssClassRules provides cssClassStyles,
         LocalStreamingRevealState provides revealState,
         LocalMarkdownParagraphSpacing provides paragraphSpacing,
         LocalMarkdownWorkspaceId provides workspaceId,
         LocalLayoutDirection provides blockDirection.toLayoutDirection(),
     ) {
-        ProvideTextStyle(style) {
+        ProvideTextStyle(effectiveTextStyle) {
             Column(
                 modifier = modifier,
             ) {
@@ -2019,12 +2110,13 @@ private fun MarkdownNode(
 
         MarkdownElementTypes.CODE_SPAN -> {
             val code = node.getTextInNode(content).trim('`')
+            val codeFont = me.lucid.domchat.ui.theme.LocalCodeFontFamily.current
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
                     text = isolateLtr(code),
                     modifier = modifier,
                     style = LocalTextStyle.current.copy(
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = codeFont,
                         textDirection = TextDirection.ContentOrLtr
                     )
                 )
@@ -2062,11 +2154,25 @@ private fun MarkdownNode(
                 codeContentStartOffset, codeContentEndOffset
             ).trimIndent()
 
-            val language =
-                node.findChildOfTypeRecursive(MarkdownTokenTypes.FENCE_LANG)?.getTextInNode(content) ?: "plaintext"
-            val normalizedLanguage = normalizeCodeBlockLanguage(language)
+            val fenceLang = node.findChildOfTypeRecursive(MarkdownTokenTypes.FENCE_LANG)?.getTextInNode(content)
             val hasEnd = node.findChildOfTypeRecursive(MarkdownTokenTypes.CODE_FENCE_END) != null
             val paragraphSpacing = LocalMarkdownParagraphSpacing.current
+
+            if (fenceLang.isNullOrBlank()) {
+                // Untagged ``` ... ``` blocks are commonly used in RP greetings/status HUDs;
+                // render them cleanly as inline prose without the "plaintext" code card chrome.
+                val bottomPadding = if (node.nextRenderableSibling() != null && paragraphSpacing > 0.dp) paragraphSpacing else 0.dp
+                Text(
+                    text = code,
+                    style = LocalTextStyle.current,
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(bottom = bottomPadding),
+                )
+                return
+            }
+
+            val normalizedLanguage = normalizeCodeBlockLanguage(fenceLang)
 
             // Mermaid diagrams: render directly without HighlightCodeBlock wrapper
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -2391,15 +2497,17 @@ private fun Paragraph(
     val paragraphStart = node.startOffset.coerceIn(0, content.length)
     val paragraphEnd = node.endOffset.coerceIn(paragraphStart, content.length)
     val paragraphSlice = content.substring(paragraphStart, paragraphEnd)
+    val cssClassStyles = LocalMarkdownCssClassRules.current
     val baseAnnotatedString = remember(
         paragraphSlice,
         node.startOffset,
         rpStyleRules,
+        cssClassStyles,
         textStyle,
         colorScheme,
         trim,
     ) {
-        buildAnnotatedString {
+        val rawBuilt = buildAnnotatedString {
             val htmlContext = InlineHtmlStyleContext()
             node.children.fastForEach { child ->
                 appendMarkdownNodeContent(
@@ -2414,12 +2522,14 @@ private fun Paragraph(
                     rpStyleRules = rpStyleRules,
                     streamingReveal = null,
                     htmlContext = htmlContext,
+                    cssClassStyles = cssClassStyles,
                 )
             }
             htmlContext.closeAllRemaining(length) { spanStyle, start, end ->
                 addStyle(spanStyle, start, end)
             }
         }
+        applyQuotedDialogueRpStyle(rawBuilt, rpStyleRules)
     }
     val hasActiveReveal = remember(node.startOffset, node.endOffset, streamingReveal) {
         derivedStateOf {
@@ -2580,6 +2690,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
     rpStyleRules: List<RpStyleRule> = emptyList(),
     streamingReveal: StreamingRevealState? = null,
     htmlContext: InlineHtmlStyleContext? = null,
+    cssClassStyles: Map<String, Map<String, String>> = emptyMap(),
 ) {
     val outputStart = length
     when {
@@ -2627,7 +2738,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
                     val attrsString = tagMatch?.groupValues?.get(2)?.trim() ?: ""
 
                     val spanStyle = if (tagName != null) {
-                        resolveInlineHtmlStyle(tagName, attrsString, colorScheme, rpStyleRules)
+                        resolveInlineHtmlStyle(tagName, attrsString, colorScheme, rpStyleRules, cssClassStyles)
                     } else null
 
                     if (spanStyle != null && tagName != null) {
@@ -2672,6 +2783,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
                         rpStyleRules = rpStyleRules,
                         streamingReveal = streamingReveal,
                         htmlContext = htmlContext,
+                        cssClassStyles = cssClassStyles,
                     )
                 }
             }
@@ -2694,6 +2806,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
                         rpStyleRules = rpStyleRules,
                         streamingReveal = streamingReveal,
                         htmlContext = htmlContext,
+                        cssClassStyles = cssClassStyles,
                     )
                 }
             }
@@ -2716,6 +2829,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
                         rpStyleRules = rpStyleRules,
                         streamingReveal = streamingReveal,
                         htmlContext = htmlContext,
+                        cssClassStyles = cssClassStyles,
                     )
                 }
             }
@@ -2881,6 +2995,7 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
                     rpStyleRules = rpStyleRules,
                     streamingReveal = streamingReveal,
                     htmlContext = htmlContext,
+                    cssClassStyles = cssClassStyles,
                 )
             }
         }

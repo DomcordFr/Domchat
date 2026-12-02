@@ -322,9 +322,11 @@ class RouteActivity : ComponentActivity() {
     private var initialChatScreen by mutableStateOf<Screen.Chat?>(null)
     private var hasSuccessfulReplyBeforeSetup by mutableStateOf<Boolean?>(null)
     private var lastNavigatedChatId: String? = null
+    private var allowColdStartSplash by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        allowColdStartSplash = savedInstanceState == null
         try {
             enableEdgeToEdge()
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -432,8 +434,9 @@ class RouteActivity : ComponentActivity() {
                 pendingShortcutAssistantId = intentAssistantId
             }
 
-            // Pre-warm EmojiData off main thread so EmojiPicker opens with zero dropped frames
+            // Pre-warm EmojiData off main thread after cold start settles so startup CPU isn't contended
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.delay(4_500)
                 me.lucid.domchat.utils.EmojiUtils.loadEmoji(applicationContext)
             }
         } catch (e: Exception) {
@@ -1260,8 +1263,9 @@ class RouteActivity : ComponentActivity() {
                         }
                     }
 
-                    composable<Screen.SettingJanitor> {
-                        SettingJanitorPage()
+                    composable<Screen.SettingJanitor> { backStackEntry ->
+                        val route = backStackEntry.toRoute<Screen.SettingJanitor>()
+                        SettingJanitorPage(initialCreatorName = route.initialCreatorName)
                     }
 
                     composable<Screen.Developer> {
@@ -1304,8 +1308,14 @@ class RouteActivity : ComponentActivity() {
                 }
                 // Toast host must be last so it renders on top of all content
                 AppToasterHost(state = toastState)
-                // Brand splash sits above everything and fades itself out on start.
-                SplashRevealOverlay()
+                // Brand splash sits above everything and fades itself out on cold start,
+                // but stays suppressed when routing straight into Onboarding.
+                val splashDecisionReady = !settings.init && hasSuccessfulReplyBeforeSetup != null
+                SplashRevealOverlay(
+                    allowColdStartReveal = allowColdStartSplash,
+                    readyToReveal = splashDecisionReady,
+                    suppressForOnboarding = shouldShowSetup,
+                )
                 }
             }
         }
@@ -1425,7 +1435,7 @@ sealed interface Screen {
     data object Developer : Screen
 
     @Serializable
-    data object SettingJanitor : Screen
+    data class SettingJanitor(val initialCreatorName: String? = null) : Screen
 
     @Serializable
     data object SettingAndroidIntegration : Screen

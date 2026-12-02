@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -306,6 +307,7 @@ fun LorebooksPageContent(
             modifier = Modifier
                 .fillMaxSize()
                 .consumeWindowInsets(contentPadding)
+                .settingsEdgeBlur(listState = listState, topInsetDp = contentPadding.calculateTopPadding())
                 .fadeEdges(topProgress = topFadeProgress, fadeHeight = 44f),
             state = listState,
             contentPadding = contentPadding + PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp),
@@ -447,19 +449,10 @@ fun LorebooksPageContent(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000)
-                        )
-                    )
-                )
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
 
         lorebookToDelete?.let { lorebook ->
@@ -712,6 +705,7 @@ internal fun LorebookCreatorSheet(
                         onValueChange = { name = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         placeholder = { Text(stringResource(R.string.lorebooks_page_name_placeholder)) },
                         shape = me.lucid.domchat.ui.theme.AppShapes.InputField,
                         colors = appFieldColors(),
@@ -728,6 +722,7 @@ internal fun LorebookCreatorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(100.dp),
+                    keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                     placeholder = { Text(stringResource(R.string.lorebooks_page_description_placeholder)) },
                     shape = me.lucid.domchat.ui.theme.AppShapes.InputField,
                     colors = appFieldColors(),

@@ -42,6 +42,7 @@ import me.lucid.domchat.R
 import me.lucid.domchat.data.datastore.DisplaySetting
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.richtext.MarkdownBlock
 import me.lucid.domchat.ui.components.ui.HapticSwitch
 import me.lucid.domchat.ui.pages.setting.components.SettingsGroup
@@ -75,7 +76,9 @@ fun SettingUICustomizationPage(vm: SettingVM = koinViewModel()) {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { contentPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding()),
             state = lazyListState,
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -292,68 +295,34 @@ fun SettingUICustomizationPage(vm: SettingVM = koinViewModel()) {
                         )
 
                         // Fade Duration Slider
-                        Column(
+                        DomChatSlider(
+                            value = displaySetting.streamingFadeDurationMs.toFloat(),
+                            onValueChange = {
+                                updateDisplaySetting(displaySetting.copy(streamingFadeDurationMs = it.toInt()))
+                            },
+                            valueRange = 100f..1200f,
+                            steps = 21,
+                            label = "Fade Duration",
+                            valueText = "${displaySetting.streamingFadeDurationMs} ms",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Fade Duration",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "${displaySetting.streamingFadeDurationMs} ms",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                            }
-                            DomChatSlider(
-                                value = displaySetting.streamingFadeDurationMs.toFloat(),
-                                onValueChange = {
-                                    updateDisplaySetting(displaySetting.copy(streamingFadeDurationMs = it.toInt()))
-                                },
-                                valueRange = 100f..1200f,
-                                steps = 21,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
 
                         // Starting Opacity Slider
-                        Column(
+                        DomChatSlider(
+                            value = displaySetting.streamingFadeStartAlpha,
+                            onValueChange = {
+                                updateDisplaySetting(displaySetting.copy(streamingFadeStartAlpha = (it * 100).roundToInt() / 100f))
+                            },
+                            valueRange = 0.0f..0.7f,
+                            steps = 13,
+                            label = "Starting Opacity",
+                            valueText = "${(displaySetting.streamingFadeStartAlpha * 100).toInt()}%",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Starting Opacity",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "${(displaySetting.streamingFadeStartAlpha * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                            }
-                            DomChatSlider(
-                                value = displaySetting.streamingFadeStartAlpha,
-                                onValueChange = {
-                                    updateDisplaySetting(displaySetting.copy(streamingFadeStartAlpha = (it * 100).roundToInt() / 100f))
-                                },
-                                valueRange = 0.0f..0.7f,
-                                steps = 13,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
@@ -460,26 +429,19 @@ fun SettingUICustomizationPage(vm: SettingVM = koinViewModel()) {
                 SettingsGroup(
                     title = stringResource(R.string.setting_display_page_font_size_title)
                 ) {
-                    Row(
+                    DomChatSlider(
+                        value = displaySetting.fontSizeRatio,
+                        onValueChange = {
+                            updateDisplaySetting(displaySetting.copy(fontSizeRatio = it))
+                        },
+                        valueRange = 0.5f..2f,
+                        steps = 11,
+                        label = stringResource(R.string.setting_display_page_font_size_title),
+                        valueText = "${(displaySetting.fontSizeRatio * 100).toInt()}%",
                         modifier = Modifier
                             .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DomChatSlider(
-                            value = displaySetting.fontSizeRatio,
-                            onValueChange = {
-                                updateDisplaySetting(displaySetting.copy(fontSizeRatio = it))
-                            },
-                            valueRange = 0.5f..2f,
-                            steps = 11,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "${(displaySetting.fontSizeRatio * 100).toInt()}%",
-                        )
-                    }
+                            .fillMaxWidth()
+                    )
                     MarkdownBlock(
                         content = stringResource(R.string.setting_display_page_font_size_preview),
                         modifier = Modifier.padding(8.dp),

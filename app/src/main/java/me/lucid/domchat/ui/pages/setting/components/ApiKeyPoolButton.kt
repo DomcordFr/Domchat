@@ -51,7 +51,6 @@ fun ApiKeyPoolButton(
     onEdit: (ProviderSetting) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = rememberPremiumHaptics()
     val isDark = LocalDarkMode.current
     var showSheet by remember { mutableStateOf(false) }
 
@@ -120,7 +119,7 @@ fun ApiKeyPoolButton(
         color = containerColor,
         border = if (hasAuthError) BorderStroke(0.5.dp, Color(0xFFFF453A)) else null,
         onClick = {
-            haptics.perform(HapticPattern.Pop)
+            // Single open haptic is handled by DomChatInWindowBottomSheet inside ApiKeyPoolBottomSheet
             showSheet = true
         }
     ) {

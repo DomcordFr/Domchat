@@ -38,18 +38,21 @@ fun ZoomableAsyncImage(
     val context = LocalContext.current
     val placeholder = if(LocalDarkMode.current) R.drawable.placeholder_dark else R.drawable.placeholder
     val export = LocalExportContext.current
-    val coilModel = ImageRequest.Builder(context)
-        .data(model)
-        .placeholder(placeholder)
-        .crossfade(false)
-        .allowHardware(!export)
-        .apply {
-            if (model != null && model.startsWith("data:")) {
-                // Avoid hashing massive base64 strings on the main thread
-                memoryCacheKey(model.take(200))
+    val coilModel = remember(context, model, placeholder, export) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .placeholder(placeholder)
+            .crossfade(false)
+            .allowHardware(!export)
+            .precision(coil3.size.Precision.INEXACT)
+            .apply {
+                if (model != null && model.startsWith("data:")) {
+                    // Avoid hashing massive base64 strings on the main thread
+                    memoryCacheKey(model.take(200))
+                }
             }
-        }
-        .build()
+            .build()
+    }
     var loading by remember(model) { mutableStateOf(!model.isNullOrBlank()) }
     AsyncImage(
         model = coilModel,

@@ -194,8 +194,9 @@ fun CharacterNotesBottomSheet(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Scrollable Content with Text Selection Support, smooth edge fading, and boundary overscroll protection
-            SelectionContainer(
+            // Scrollable Content with smooth edge fading and boundary overscroll protection
+            // Keep SelectionContainer strictly on the plain Markdown branch so WebView HTML/CSS never clips
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
@@ -204,23 +205,40 @@ fun CharacterNotesBottomSheet(
                     .verticalScroll(scrollState)
                     .padding(top = 6.dp, bottom = 32.dp)
             ) {
-                val hasHtml = remember(notes) {
-                    notes.contains("<p", ignoreCase = true) ||
-                    notes.contains("<div", ignoreCase = true) ||
-                    notes.contains("<img", ignoreCase = true) ||
-                    notes.contains("<a", ignoreCase = true) ||
-                    notes.contains("<span", ignoreCase = true) ||
-                    notes.contains("<center", ignoreCase = true) ||
-                    notes.contains("<br", ignoreCase = true)
+                val hasRichCss = remember(notes) {
+                    me.lucid.domchat.ui.components.richtext.RichHtmlDetector.isRichStyledHtmlBlock(notes) ||
+                        notes.contains("<style", ignoreCase = true)
                 }
-                if (hasHtml) {
-                    SimpleHtmlBlock(html = notes)
-                } else {
-                    val formattedNotes = formatRoleplayTextWithCdnImages(notes.ifBlank { "No creator notes provided." })
-                    MarkdownBlock(
-                        content = formattedNotes,
-                        paragraphSpacing = 12.dp
-                    )
+                val hasHtml = remember(notes) {
+                    hasRichCss ||
+                        notes.contains("<p", ignoreCase = true) ||
+                        notes.contains("<div", ignoreCase = true) ||
+                        notes.contains("<img", ignoreCase = true) ||
+                        notes.contains("<a", ignoreCase = true) ||
+                        notes.contains("<span", ignoreCase = true) ||
+                        notes.contains("<center", ignoreCase = true) ||
+                        notes.contains("<details", ignoreCase = true) ||
+                        notes.contains("<br", ignoreCase = true)
+                }
+                when {
+                    hasRichCss -> {
+                        me.lucid.domchat.ui.components.richtext.RichHtmlCard(
+                            html = notes,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    hasHtml -> {
+                        SimpleHtmlBlock(html = notes)
+                    }
+                    else -> {
+                        SelectionContainer {
+                            val formattedNotes = formatRoleplayTextWithCdnImages(notes.ifBlank { "No creator notes provided." })
+                            MarkdownBlock(
+                                content = formattedNotes,
+                                paragraphSpacing = 12.dp
+                            )
+                        }
+                    }
                 }
             }
         }

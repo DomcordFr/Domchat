@@ -3,8 +3,12 @@ package me.lucid.domchat.ui.components.ai
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import me.lucid.domchat.ui.modifier.fadeHorizontalEdges
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -286,19 +290,59 @@ fun AssistantPickerSheet(
             }
         }
 
+        val assistantListState = rememberLazyListState()
+        val canScrollAssistantsUp by remember { derivedStateOf { assistantListState.canScrollBackward } }
+        val canScrollAssistantsDown by remember { derivedStateOf { assistantListState.canScrollForward } }
+        val topListFadeState = animateFloatAsState(
+            targetValue = if (canScrollAssistantsUp) 1f else 0f,
+            animationSpec = tween(200),
+            label = "assistant_picker_top_fade",
+        )
+        val bottomListFadeState = animateFloatAsState(
+            targetValue = if (canScrollAssistantsDown) 1f else 0f,
+            animationSpec = tween(200),
+            label = "assistant_picker_bottom_fade",
+        )
+
         LazyColumn(
+            state = assistantListState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .fadeEdges(fadeTop = true, fadeBottom = false, fadeHeight = 24f)
+                .fadeEdges(
+                    topProgress = { topListFadeState.value },
+                    bottomProgress = { bottomListFadeState.value },
+                    fadeHeight = 72f,
+                )
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Filter tags
+            // Filter tags with smooth left & right edge fades that unfade at each end
             if (distinctTags.isNotEmpty()) {
                 item {
+                    val tagsRowState = rememberLazyListState()
+                    val canScrollTagsLeft by remember { derivedStateOf { tagsRowState.canScrollBackward } }
+                    val canScrollTagsRight by remember { derivedStateOf { tagsRowState.canScrollForward } }
+                    val leftFadeState = animateFloatAsState(
+                        targetValue = if (canScrollTagsLeft) 1f else 0f,
+                        animationSpec = tween(220),
+                        label = "character_picker_tags_left_fade",
+                    )
+                    val rightFadeState = animateFloatAsState(
+                        targetValue = if (canScrollTagsRight) 1f else 0f,
+                        animationSpec = tween(220),
+                        label = "character_picker_tags_right_fade",
+                    )
                     LazyRow(
+                        state = tagsRowState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fadeHorizontalEdges(
+                                leftProgress = { leftFadeState.value },
+                                rightProgress = { rightFadeState.value },
+                                fadeWidthDp = 42.dp,
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                     ) {

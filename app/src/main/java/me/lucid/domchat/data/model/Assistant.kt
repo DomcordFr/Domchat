@@ -273,59 +273,32 @@ data class AssistantRegex(
     val visualOnly: Boolean = false, // 是否仅在视觉上影响
 )
 
-private val regexCacheLock = Any()
-private val compiledRegexCache = object : LinkedHashMap<String, Regex>(128, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>?): Boolean = size > 128
-}
-private val INVALID_REGEX_SENTINEL = Regex("\u0000\u0000\u0000")
-
 internal fun getOrCompileRegex(pattern: String): Regex? {
-    if (pattern.isBlank()) return null
-    synchronized(regexCacheLock) {
-        val cached = compiledRegexCache[pattern]
-        if (cached != null) {
-            return if (cached === INVALID_REGEX_SENTINEL) null else cached
-        }
-    }
-    val compiled = try {
-        Regex(pattern)
-    } catch (_: Exception) {
-        INVALID_REGEX_SENTINEL
-    }
-    synchronized(regexCacheLock) {
-        compiledRegexCache[pattern] = compiled
-    }
-    return if (compiled === INVALID_REGEX_SENTINEL) null else compiled
+    return me.lucid.domchat.utils.SillyTavernRegexCodec.parseFindRegex(pattern)?.regex
 }
 
 fun clearCompiledRegexCache() {
-    synchronized(regexCacheLock) {
-        compiledRegexCache.clear()
-    }
+    me.lucid.domchat.utils.SillyTavernRegexCodec.clearCache()
 }
 
 fun String.replaceRegexes(
     assistant: Assistant?,
     scope: AssistantAffectScope,
-    visual: Boolean = false
+    visual: Boolean = false,
+    userNickname: String = "",
 ): String {
     if (assistant == null) return this
     if (assistant.regexes.isEmpty()) return this
+    val charName = assistant.effectiveChatName
     return assistant.regexes.fold(this) { acc, regex ->
         if (regex.enabled && regex.visualOnly == visual && regex.affectingScope.contains(scope)) {
-            val compiled = getOrCompileRegex(regex.findRegex)
-            if (compiled != null) {
-                try {
-                    acc.replace(
-                        regex = compiled,
-                        replacement = regex.replaceString,
-                    )
-                } catch (e: Exception) {
-                    acc
-                }
-            } else {
-                acc
-            }
+            me.lucid.domchat.utils.SillyTavernRegexCodec.applySingleRule(
+                text = acc,
+                findRegex = regex.findRegex,
+                replaceString = regex.replaceString,
+                charName = charName,
+                userName = userNickname,
+            )
         } else {
             acc
         }
@@ -339,13 +312,8 @@ fun String.replacePersonaPlaceholders(
     if (!contains('{') && !contains('<')) return this
     val charName = assistant?.name?.ifBlank { null } ?: "assistant"
     val userName = userNickname.ifBlank { "user" }
-    val base = this
-        .replace(oldValue = "{{char}}", newValue = charName, ignoreCase = true)
-        .replace(oldValue = "{char}", newValue = charName, ignoreCase = true)
-        .replace(oldValue = "{{user}}", newValue = userName, ignoreCase = true)
-        .replace(oldValue = "{user}", newValue = userName, ignoreCase = true)
     return me.lucid.domchat.data.ai.RoleplayPromptAssembler.evaluateMacros(
-        text = base,
+        text = this,
         charName = charName,
         userName = userName
     )

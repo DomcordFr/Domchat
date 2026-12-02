@@ -174,29 +174,97 @@ private fun createGoogleSansFlex(roundness: Float, wideForExpressive: Boolean = 
     }
 }
 
-// M3 Expressive font family - rounded, friendly, wider display text
+// M3 Expressive font family - legacy Google Sans Flex rounded
 val GoogleSansFlexExpressive = createGoogleSansFlex(roundness = 100f, wideForExpressive = true)
 
-// Normal font family - standard, no roundness, normal width
+// Normal Google Sans font family - clean standard, no roundness
 val GoogleSansFlexNormal = createGoogleSansFlex(roundness = 0f, wideForExpressive = false)
 
+private fun createVariableWeightFamily(
+    resourceId: Int,
+    minWeight: Int = 300,
+    extraSettings: List<FontVariation.Setting> = emptyList(),
+): FontFamily {
+    val weights = listOf(
+        FontWeight.Light to 300.coerceAtLeast(minWeight),
+        FontWeight.Normal to 400.coerceAtLeast(minWeight),
+        FontWeight.Medium to 500.coerceAtLeast(minWeight),
+        FontWeight.SemiBold to 600.coerceAtLeast(minWeight),
+        FontWeight.Bold to 700.coerceAtLeast(minWeight),
+        FontWeight.ExtraBold to 800.coerceAtLeast(minWeight),
+    )
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        FontFamily(
+            weights.map { (fw, w) ->
+                val settings = (listOf(FontVariation.weight(w)) + extraSettings).toTypedArray()
+                Font(
+                    resourceId,
+                    weight = fw,
+                    variationSettings = FontVariation.Settings(*settings),
+                )
+            }
+        )
+    } else {
+        FontFamily(weights.map { (fw, _) -> Font(resourceId, fw) })
+    }
+}
+
+private fun createSingleFileFamily(resourceId: Int): FontFamily = FontFamily(
+    Font(resourceId, FontWeight.Light),
+    Font(resourceId, FontWeight.Normal),
+    Font(resourceId, FontWeight.Medium),
+    Font(resourceId, FontWeight.SemiBold),
+    Font(resourceId, FontWeight.Bold),
+    Font(resourceId, FontWeight.ExtraBold),
+)
+
+// 6 Built-in App Fonts (3 Sans + 3 Serif)
+val SfProFontFamily: FontFamily = createVariableWeightFamily(R.font.sf_pro, minWeight = 300)
+val GeistFontFamily: FontFamily = createVariableWeightFamily(R.font.geist, minWeight = 300)
+val GoogleSansFontFamily: FontFamily = GoogleSansFlexNormal
+val NewYorkFontFamily: FontFamily = createVariableWeightFamily(
+    resourceId = R.font.new_york,
+    minWeight = 400,
+    extraSettings = listOf(FontVariation.Setting("opsz", 20f)),
+)
+val GeistSerifFontFamily: FontFamily = createSingleFileFamily(R.font.geist_serif)
+val InstrumentSerifFontFamily: FontFamily = createSingleFileFamily(R.font.instrument_serif)
+
+// 3 Built-in Code / Mono Fonts
+val SfMonoFontFamily: FontFamily = FontFamily(
+    Font(R.font.sf_mono_regular, FontWeight.Light),
+    Font(R.font.sf_mono_regular, FontWeight.Normal),
+    Font(R.font.sf_mono_medium, FontWeight.Medium),
+    Font(R.font.sf_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.sf_mono_bold, FontWeight.Bold),
+    Font(R.font.sf_mono_bold, FontWeight.ExtraBold),
+)
+val GeistMonoFontFamily: FontFamily = createVariableWeightFamily(R.font.geist_mono, minWeight = 300)
+val GoogleSansCodeFontFamily: FontFamily = createVariableWeightFamily(R.font.google_sans_code, minWeight = 300)
+
 /**
- * Creates M3 Expressive Typography with the specified font family.
- * 
- * M3E Guidelines:
- * - Display: Bold, wider for hero text
- * - Headlines: SemiBold for section headers  
- * - Titles: Medium weight for cards and items
- * - Body: Normal weight for content
- * - Labels: Medium weight for buttons and chips
+ * Instant cached FontFamily lookup for any built-in FontSource.
  */
+fun builtinFontFamilyFor(source: FontSource): FontFamily = when (source) {
+    FontSource.System, FontSource.GeistSerif -> GeistSerifFontFamily
+    FontSource.SfPro -> SfProFontFamily
+    FontSource.Geist -> GeistFontFamily
+    FontSource.GoogleSans -> GoogleSansFontFamily
+    FontSource.NewYork -> NewYorkFontFamily
+    FontSource.InstrumentSerif -> InstrumentSerifFontFamily
+    FontSource.SystemCode, FontSource.GeistMono -> GeistMonoFontFamily
+    FontSource.SfMono -> SfMonoFontFamily
+    FontSource.GoogleSansCode -> GoogleSansCodeFontFamily
+    FontSource.Custom -> GeistSerifFontFamily
+}
+
 fun createTypography(fontFamily: FontFamily): Typography = buildDomChatTypography(fontFamily)
 
-// Default Typography uses M3 Expressive (rounded)
-val Typography = createTypography(GoogleSansFlexExpressive)
+// Default Typography uses Geist Serif (Heart)
+val Typography = createTypography(GeistSerifFontFamily)
 
-// Normal Typography (non-expressive)
-val TypographyNormal = createTypography(GoogleSansFlexNormal)
+// Normal Typography uses Geist Serif (Heart)
+val TypographyNormal = createTypography(GeistSerifFontFamily)
 
 /**
  * Create a FontFamily from FontConfig with proper variation settings.
@@ -213,64 +281,15 @@ fun rememberFontFamilyFromConfig(config: FontConfig): FontFamily {
         config.customAxes
     ) {
         when (config.fontSource) {
-            FontSource.System -> {
-                // Use Google Sans Flex with roundness control
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    createDynamicFontFamily(
-                        resourceId = R.font.google_sans_flex,
-                        weight = config.weight,
-                        width = config.width,
-                        roundness = config.roundness,
-                        grade = config.grade
-                    )
-                } else {
-                    GoogleSansFlexExpressive
-                }
-            }
-            FontSource.SystemCode -> {
-                // Use Google Sans Code (monospace)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    FontFamily(
-                        Font(
-                            R.font.google_sans_code,
-                            weight = FontWeight.Light,
-                            variationSettings = FontVariation.Settings(
-                                FontVariation.weight(300)
-                            )
-                        ),
-                        Font(
-                            R.font.google_sans_code,
-                            weight = FontWeight.Normal,
-                            variationSettings = FontVariation.Settings(
-                                FontVariation.weight(400)
-                            )
-                        ),
-                        Font(
-                            R.font.google_sans_code,
-                            weight = FontWeight.Medium,
-                            variationSettings = FontVariation.Settings(
-                                FontVariation.weight(500)
-                            )
-                        ),
-                        Font(
-                            R.font.google_sans_code,
-                            weight = FontWeight.SemiBold,
-                            variationSettings = FontVariation.Settings(
-                                FontVariation.weight(600)
-                            )
-                        ),
-                        Font(
-                            R.font.google_sans_code,
-                            weight = FontWeight.Bold,
-                            variationSettings = FontVariation.Settings(
-                                FontVariation.weight(700)
-                            )
-                        )
-                    )
-                } else {
-                    FontFamily(Font(R.font.google_sans_code))
-                }
-            }
+            FontSource.System, FontSource.GeistSerif -> GeistSerifFontFamily
+            FontSource.SfPro -> SfProFontFamily
+            FontSource.Geist -> GeistFontFamily
+            FontSource.GoogleSans -> GoogleSansFontFamily
+            FontSource.NewYork -> NewYorkFontFamily
+            FontSource.InstrumentSerif -> InstrumentSerifFontFamily
+            FontSource.SystemCode, FontSource.GeistMono -> GeistMonoFontFamily
+            FontSource.SfMono -> SfMonoFontFamily
+            FontSource.GoogleSansCode -> GoogleSansCodeFontFamily
             FontSource.Custom -> {
                 // Custom font from file
                 config.customFontPath?.let { path ->
@@ -289,7 +308,7 @@ fun rememberFontFamilyFromConfig(config: FontConfig): FontFamily {
                                     Font(fontFile, weight = FontWeight.SemiBold, variationSettings = FontVariation.Settings(*settings.toTypedArray())),
                                     Font(fontFile, weight = FontWeight.Bold, variationSettings = FontVariation.Settings(*settings.toTypedArray()))
                                 )
-                            } else if (fontFile.exists()) {
+                            } else {
                                 FontFamily(
                                     Font(fontFile, weight = FontWeight.Light),
                                     Font(fontFile, weight = FontWeight.Normal),
@@ -297,16 +316,14 @@ fun rememberFontFamilyFromConfig(config: FontConfig): FontFamily {
                                     Font(fontFile, weight = FontWeight.SemiBold),
                                     Font(fontFile, weight = FontWeight.Bold)
                                 )
-                            } else {
-                                GoogleSansFlexExpressive
                             }
                         } else {
-                            GoogleSansFlexExpressive
+                            GeistSerifFontFamily
                         }
                     } catch (e: Exception) {
-                        GoogleSansFlexExpressive
+                        GeistSerifFontFamily
                     }
-                } ?: GoogleSansFlexExpressive
+                } ?: GeistSerifFontFamily
             }
         }
     }
@@ -323,6 +340,16 @@ fun rememberAppFontFamily(fontSettings: FontSettings): FontFamily {
         FontFamily.Default
     } else {
         rememberFontFamilyFromConfig(normalizedFontSettings.headerFont)
+    }
+}
+
+@Composable
+fun rememberCodeFontFamily(fontSettings: FontSettings): FontFamily {
+    val normalizedFontSettings = fontSettings.normalize()
+    return if (normalizedFontSettings.usePhoneSystemFont) {
+        FontFamily.Monospace
+    } else {
+        rememberFontFamilyFromConfig(normalizedFontSettings.codeFont)
     }
 }
 
@@ -482,27 +509,27 @@ fun rememberTypographyFromFontSettings(fontSettings: FontSettings): Typography {
                 letterSpacing = (0.1 + appFontConfig.letterSpacing).sp
             ),
             
-            // Body styles - use shared app font
+            // Body styles - use shared app font with crisp Normal weight
             bodyLarge = TextStyle(
                 fontFamily = appFontFamily,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 fontSize = (16 * appFontConfig.fontSize).sp,
                 lineHeight = (24 * appFontConfig.lineHeight).sp,
-                letterSpacing = (0.5 + appFontConfig.letterSpacing).sp
+                letterSpacing = (0.25 + appFontConfig.letterSpacing).sp
             ),
             bodyMedium = TextStyle(
                 fontFamily = appFontFamily,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 fontSize = (14 * appFontConfig.fontSize).sp,
                 lineHeight = (20 * appFontConfig.lineHeight).sp,
-                letterSpacing = (0.25 + appFontConfig.letterSpacing).sp
+                letterSpacing = (0.15 + appFontConfig.letterSpacing).sp
             ),
             bodySmall = TextStyle(
                 fontFamily = appFontFamily,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 fontSize = (12 * appFontConfig.fontSize).sp,
                 lineHeight = (16 * appFontConfig.lineHeight).sp,
-                letterSpacing = (0.4 + appFontConfig.letterSpacing).sp
+                letterSpacing = (0.25 + appFontConfig.letterSpacing).sp
             ),
             
             // Label styles - use shared app font

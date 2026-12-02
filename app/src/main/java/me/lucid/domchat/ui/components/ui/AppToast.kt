@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 import me.lucid.domchat.R
 import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
+import me.lucid.domchat.ui.motion.specularSweepOnTrigger
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 import me.lucid.domchat.ui.theme.LocalDarkMode
@@ -210,29 +211,32 @@ private fun AppToastItem(
     val unlockThresholdPx = with(density) { 80.dp.toPx() }
     val screenWidthPx = with(density) { 800.dp.toPx() }
     
-    // All animation state - manual control
+    // Dynamic Island pill animation state
     val offsetX = remember { Animatable(0f) }
-    val offsetY = remember { Animatable(-200f) } // Start above screen
-    val scale = remember { Animatable(0.8f) }
+    val offsetY = remember { Animatable(-120f) } // Start tucked cleanly above status bar
+    val scaleXAnim = remember { Animatable(0.72f) }
+    val scaleYAnim = remember { Animatable(0.84f) }
     val alpha = remember { Animatable(0f) }
     var isUnlocked by remember { mutableStateOf(false) }
     var isFlying by remember { mutableStateOf(false) }
     var isDismissed by remember { mutableStateOf(false) }
-    
-    // Entry animation
+
+    // Entry animation: Slow, silky Dynamic Island horizontal bloom + vertical spring settle
     LaunchedEffect(Unit) {
-        launch { offsetY.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 300f)) }
-        launch { scale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 300f)) }
-        launch { alpha.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 300f)) }
+        launch { offsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 200f)) }
+        launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 190f)) }
+        launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 210f)) }
+        launch { alpha.animateTo(1f, spring(dampingRatio = 0.92f, stiffness = 240f)) }
     }
-    
+
     val dismissWithAnimation = {
         if (!isFlying && !isDismissed) {
             scope.launch {
-                launch { offsetY.animateTo(-200f, spring(dampingRatio = 1f, stiffness = 500f)) }
-                launch { scale.animateTo(0.8f, spring(dampingRatio = 1f, stiffness = 500f)) }
-                launch { alpha.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f)) }
-                delay(200)
+                launch { offsetY.animateTo(-120f, spring(dampingRatio = 0.92f, stiffness = 260f)) }
+                launch { scaleXAnim.animateTo(0.74f, spring(dampingRatio = 0.92f, stiffness = 260f)) }
+                launch { scaleYAnim.animateTo(0.84f, spring(dampingRatio = 0.92f, stiffness = 260f)) }
+                launch { alpha.animateTo(0f, spring(dampingRatio = 1f, stiffness = 280f)) }
+                delay(320)
                 isDismissed = true
                 onDismiss()
             }
@@ -273,8 +277,8 @@ private fun AppToastItem(
             modifier = modifier
                 .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                 .graphicsLayer {
-                    scaleX = scale.value
-                    scaleY = scale.value
+                    scaleX = scaleXAnim.value
+                    scaleY = scaleYAnim.value
                     this.alpha = alpha.value
                 }
                 .pointerInput(Unit) {
@@ -344,45 +348,64 @@ private fun ToastContent(
     var isExpanded by remember { mutableStateOf(false) }
     val isLongMessage = toast.message.length > 80
 
+    var sweepTrigger by remember(toast.id) { mutableStateOf(false) }
+    LaunchedEffect(toast.id) {
+        delay(90)
+        sweepTrigger = true
+    }
+
+    val pillShape = if (isExpanded) RoundedCornerShape(22.dp) else RoundedCornerShape(26.dp)
     Surface(
-        shape = me.lucid.domchat.ui.theme.AppShapes.Dialog,
-        color = containerColor,
+        shape = pillShape,
+        color = Color(0xFF000000),
         contentColor = contentColor,
         tonalElevation = 0.dp,
         border = androidx.compose.foundation.BorderStroke(
             width = 0.5.dp,
-            brush = if (isRestartToast || toast.type == ToastType.Success) {
-                androidx.compose.ui.graphics.SolidColor(Color(0xFF34C759).copy(alpha = 0.5f))
-            } else {
-                me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderSubtle
-            }
+            brush = me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderSubtle
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 18.dp)
             .animateContentSize(
                 animationSpec = spring(
-                    dampingRatio = 0.7f,
-                    stiffness = 300f
+                    dampingRatio = 0.78f,
+                    stiffness = 340f
                 )
             )
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .specularSweepOnTrigger(
+                    triggerKey = sweepTrigger,
+                    tint = Color.White,
+                    peakAlpha = 0.12f,
+                    durationMs = 520,
+                )
+        ) {
         Row(
             modifier = Modifier.padding(
-                start = 20.dp,
-                end = if (isLongMessage && !isExpanded) 8.dp else 20.dp,
-                top = 14.dp,
-                bottom = 14.dp
+                start = 18.dp,
+                end = if (isLongMessage && !isExpanded) 10.dp else 18.dp,
+                top = 12.dp,
+                bottom = 12.dp
             ),
             verticalAlignment = if (isExpanded) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            // Icon
-            if (icon != null) {
+            // Animated checkmark draw for Success, crisp icon otherwise
+            if (toast.type == ToastType.Success) {
+                me.lucid.domchat.ui.motion.AnimatedCheckmarkPath(
+                    modifier = Modifier.size(18.dp),
+                    color = contentColor,
+                    strokeWidth = 2.2.dp,
+                )
+            } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                     tint = contentColor
                 )
             }
@@ -434,6 +457,7 @@ private fun ToastContent(
                 }
             }
         }
+        }
     }
 }
 
@@ -456,7 +480,7 @@ private fun getToastColors(type: ToastType): Triple<Color, Color, ImageVector?> 
             )
         }
         ToastType.Success -> Triple(
-            Color(0xFF092014),
+            base,
             Color(0xFF34D399),
             Icons.Default.CheckCircle
         )

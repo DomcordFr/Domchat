@@ -35,6 +35,10 @@ class MemoryRepository(
 ) {
     private val embeddingCache = java.util.concurrent.ConcurrentHashMap<String, List<FloatArray>>()
 
+    fun clearEmbeddingCache() {
+        embeddingCache.clear()
+    }
+
     fun getMemoriesOfAssistantFlow(assistantId: String): Flow<List<AssistantMemory>> =
         memoryDAO.getMemoriesOfAssistantFlow(assistantId)
             .map { entities ->

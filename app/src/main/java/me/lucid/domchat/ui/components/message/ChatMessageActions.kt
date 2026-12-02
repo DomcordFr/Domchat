@@ -40,10 +40,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
 import me.lucid.domchat.ui.components.chat.DomChatInWindowBottomSheet
+import me.lucid.domchat.ui.components.dialog.ChatDestructiveConfirmDialog
+import me.lucid.ai.ui.versionSelectionIndices
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -103,11 +106,14 @@ fun ColumnScope.ChatMessageActionButtons(
     isIntroMessage: Boolean = false,
     onAddCustomGreeting: (() -> Unit)? = null,
     onDeleteSwipe: ((UIMessage) -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    onFork: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
     val effectiveDisplay = settings.getEffectiveDisplaySetting()
     var isPendingDelete by remember { mutableStateOf(false) }
+    var swipeDeletePending by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     
     val usedEntries = message.usedLorebookEntries ?: emptyList()
@@ -212,6 +218,79 @@ fun ColumnScope.ChatMessageActionButtons(
                 onDeleteSwipe = if (!isIntroMessage) onDeleteSwipe else null,
             )
         }
+
+        val versionIndices = remember(node.messages) {
+            node.versionSelectionIndices()
+        }
+        val canDeleteCurrent = (versionIndices.size > 1 && !isIntroMessage) || onDelete != null
+        if (canDeleteCurrent) {
+            val deleteHaptics = rememberPremiumHaptics()
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = if (versionIndices.size > 1 && !isIntroMessage) "Delete swipe" else stringResource(R.string.delete),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                        onClick = {
+                            deleteHaptics.perform(HapticPattern.Pop)
+                            if (versionIndices.size > 1 && !isIntroMessage) {
+                                swipeDeletePending = true
+                            } else {
+                                onDelete?.invoke()
+                            }
+                        }
+                    )
+                    .padding(8.dp)
+                    .size(16.dp)
+            )
+        }
+
+        if (onFork != null) {
+            val forkHaptics = rememberPremiumHaptics()
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.CallSplit,
+                contentDescription = stringResource(R.string.create_fork),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                        onClick = {
+                            forkHaptics.perform(HapticPattern.Pop)
+                            onFork()
+                        }
+                    )
+                    .padding(8.dp)
+                    .size(16.dp)
+            )
+        }
+    }
+
+    if (swipeDeletePending) {
+        ChatDestructiveConfirmDialog(
+            visible = true,
+            title = "Delete this swipe?",
+            message = "This branch will be permanently removed.",
+            onConfirm = {
+                swipeDeletePending = false
+                val activeMsg = node.messages.getOrNull(node.selectIndex)
+                if (onDeleteSwipe != null && activeMsg != null && node.messages.size > 1) {
+                    onDeleteSwipe(activeMsg)
+                } else {
+                    val updatedMessages = node.messages.toMutableList()
+                    if (node.selectIndex in updatedMessages.indices && updatedMessages.size > 1) {
+                        updatedMessages.removeAt(node.selectIndex)
+                        val nonEmpty = updatedMessages.filter { it.parts.isNotEmpty() }
+                        val finalMessages = if (nonEmpty.isNotEmpty()) nonEmpty else updatedMessages
+                        val newSelectIndex = (node.selectIndex - 1).coerceIn(0, finalMessages.lastIndex)
+                        onUpdate(node.copy(messages = finalMessages, selectIndex = newSelectIndex))
+                    }
+                }
+            },
+            onDismiss = { swipeDeletePending = false },
+        )
     }
 }
 

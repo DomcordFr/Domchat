@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,6 +32,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -71,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -118,6 +124,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Image
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import kotlin.text.Charsets
 import kotlin.text.Regex
 import kotlin.uuid.Uuid
@@ -149,6 +158,23 @@ import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 import me.lucid.domchat.ui.pages.assistant.AssistantVM
 import me.lucid.domchat.ui.components.chat.formatRoleplayTextWithCdnImages
 import me.lucid.domchat.ui.components.chat.cleanHtmlImgToMarkdown
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.runtime.derivedStateOf
+import me.lucid.domchat.data.datastore.SavedJanitorCreator
+import me.lucid.domchat.ui.components.richtext.RichHtmlCard
+import me.lucid.domchat.ui.components.richtext.RichHtmlDetector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
+import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.fadeHorizontalEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.richtext.MarkdownBlock
 import me.lucid.domchat.ui.components.richtext.SimpleHtmlBlock
 import me.lucid.domchat.ui.components.richtext.ZoomableAsyncImage
@@ -161,6 +187,7 @@ import org.koin.androidx.compose.koinViewModel
 
 private const val JANITOR_BASE_URL = "https://yuki.domcord.org"
 private const val ELLA_CDN_BASE = "https://ella.janitorai.com/bot-avatars/"
+private val JANITOR_UUID_REGEX = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 @Serializable
 data class JanitorCharacter(
@@ -168,6 +195,9 @@ data class JanitorCharacter(
     @SerialName("name") val name: String,
     @SerialName("creator") val creator: String? = null,
     @SerialName("creator_name") val creatorName: String? = null,
+    @SerialName("creatorId") val creatorId: String? = null,
+    @SerialName("creator_id") val creatorIdSnake: String? = null,
+    @SerialName("creatorVerified") val creatorVerified: Boolean = false,
     @SerialName("bio") val bio: String? = null,
     @SerialName("description") val description: String? = null,
     @SerialName("character_version") val characterVersion: String? = null,
@@ -177,7 +207,21 @@ data class JanitorCharacter(
     @SerialName("systemPrompt") val systemPrompt: String? = null,
     @SerialName("firstMessage") val firstMessage: String? = null,
     @SerialName("alternateGreetings") val alternateGreetings: List<String> = emptyList(),
+    @SerialName("chatCount") val chatCount: Long = 0L,
+    @SerialName("messageCount") val messageCount: Long = 0L,
+    @SerialName("totalTokens") val totalTokens: Int = 0,
+    @SerialName("isNsfw") val isNsfw: Boolean = true,
+    @SerialName("createdAt") val createdAt: String? = null,
 )
+
+internal fun JanitorCharacter.resolvedCreatorId(): String =
+    (creatorId ?: creatorIdSnake).orEmpty().trim()
+
+internal fun JanitorCharacter.resolvedCreatorName(): String =
+    (creator ?: creatorName).orEmpty().trim()
+
+internal fun JanitorCharacter.resolvedAvatarUrl(): String =
+    resolveAvatarUrl(avatarHash ?: avatarHash2)
 
 @Serializable
 data class JanitorListResponse(
@@ -185,6 +229,8 @@ data class JanitorListResponse(
     @SerialName("characters") val characters: List<JanitorCharacter> = emptyList(),
     @SerialName("results") val results: List<JanitorCharacter> = emptyList(),
     @SerialName("total") val total: Int = 0,
+    @SerialName("nextPage") val nextPage: Int = 0,
+    @SerialName("hasMore") val hasMore: Boolean = true,
 )
 
 @Serializable
@@ -193,6 +239,8 @@ data class JanitorExtractResponse(
     @SerialName("name") val name: String? = null,
     @SerialName("creator") val creator: String? = null,
     @SerialName("creator_name") val creatorName: String? = null,
+    @SerialName("creatorId") val creatorId: String? = null,
+    @SerialName("creatorVerified") val creatorVerified: Boolean = false,
     @SerialName("bio") val bio: String? = null,
     @SerialName("description") val description: String? = null,
     @SerialName("clean_description") val cleanDescription: String? = null,
@@ -206,6 +254,12 @@ data class JanitorExtractResponse(
     @SerialName("alternateGreetings") val alternateGreetings: List<String> = emptyList(),
     @SerialName("avatar") val avatarHash: String? = null,
     @SerialName("avatar_hash") val avatarHash2: String? = null,
+    @SerialName("chatCount") val chatCount: Long = 0L,
+    @SerialName("messageCount") val messageCount: Long = 0L,
+    @SerialName("permanentTokens") val permanentTokens: Int = 0,
+    @SerialName("temporaryTokens") val temporaryTokens: Int = 0,
+    @SerialName("totalTokens") val totalTokens: Int = 0,
+    @SerialName("isNsfw") val isNsfw: Boolean = true,
 )
 
 private fun resolveAvatarUrl(raw: String?): String =
@@ -284,7 +338,7 @@ private data class JanitorExtractRequest(
 )
 
 @Composable
-fun SettingJanitorPage() {
+fun SettingJanitorPage(initialCreatorName: String? = null) {
     val httpClient: PlatformHttpClient = koinInject<PlatformHttpClient>()
     val assistantVM: AssistantVM = koinViewModel<AssistantVM>()
     val settings by assistantVM.settings.collectAsStateWithLifecycle()
@@ -295,9 +349,84 @@ fun SettingJanitorPage() {
     val janitorPrefs = remember { context.getSharedPreferences("janitor_hub_prefs", android.content.Context.MODE_PRIVATE) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val navController = me.lucid.domchat.ui.context.LocalNavController.current
+    val openedDirectlyToCreator = remember(initialCreatorName) { !initialCreatorName.isNullOrBlank() }
 
-    val tabs = listOf("Trending 24h", "Trending", "Search")
-    var selectedTab by remember { mutableStateOf(0) }
+    var hubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Bots, 1 = Creators, 2 = Following
+    var activeCreatorProfile by remember(initialCreatorName) {
+        mutableStateOf(
+            initialCreatorName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { parseCreatorReference(it) }
+        )
+    }
+    var showLatestFeedOverlay by remember { mutableStateOf(false) }
+    var latestFeedInitialBots by remember { mutableStateOf<List<JanitorCharacter>>(emptyList()) }
+    var latestFeedInitialHasMore by remember { mutableStateOf(false) }
+    var nextBrowsePage by rememberSaveable { mutableIntStateOf(2) }
+    var hasMoreBrowse by remember { mutableStateOf(true) }
+    var browseOverflowBuffer by remember { mutableStateOf<List<JanitorCharacter>>(emptyList()) }
+
+    val followedCreators = settings.displaySetting.followedJanitorCreators
+    val blockedCreators = settings.displaySetting.blockedJanitorCreators
+
+    fun toggleFollowCreator(creator: SavedJanitorCreator) {
+        assistantVM.updateSettings { current ->
+            val curFollowed = current.displaySetting.followedJanitorCreators
+            val curBlocked = current.displaySetting.blockedJanitorCreators
+            val targetFollow = curFollowed.none { isCreatorMatch(it, creator.id, creator.name) }
+            val updatedFollowed = if (targetFollow) {
+                curFollowed + creator
+            } else {
+                curFollowed.filterNot { isCreatorMatch(it, creator.id, creator.name) }
+            }
+            val updatedBlocked = if (targetFollow) {
+                curBlocked.filterNot { isCreatorMatch(it, creator.id, creator.name) }
+            } else curBlocked
+            scope.launch(Dispatchers.Main) {
+                toaster.show(
+                    message = if (targetFollow) "Following ${creator.name}" else "Unfollowed ${creator.name}",
+                    type = if (targetFollow) ToastType.Success else ToastType.Error,
+                )
+            }
+            current.copy(
+                displaySetting = current.displaySetting.copy(
+                    followedJanitorCreators = updatedFollowed,
+                    blockedJanitorCreators = updatedBlocked,
+                )
+            )
+        }
+    }
+
+    fun toggleBlockCreator(creator: SavedJanitorCreator) {
+        assistantVM.updateSettings { current ->
+            val curFollowed = current.displaySetting.followedJanitorCreators
+            val curBlocked = current.displaySetting.blockedJanitorCreators
+            val targetBlock = curBlocked.none { isCreatorMatch(it, creator.id, creator.name) }
+            val updatedBlocked = if (targetBlock) {
+                curBlocked + creator
+            } else {
+                curBlocked.filterNot { isCreatorMatch(it, creator.id, creator.name) }
+            }
+            val updatedFollowed = if (targetBlock) {
+                curFollowed.filterNot { isCreatorMatch(it, creator.id, creator.name) }
+            } else curFollowed
+            scope.launch(Dispatchers.Main) {
+                toaster.show(
+                    message = if (targetBlock) "Blocked ${creator.name}" else "Unblocked ${creator.name}",
+                    type = if (targetBlock) ToastType.Error else ToastType.Info,
+                )
+            }
+            current.copy(
+                displaySetting = current.displaySetting.copy(
+                    followedJanitorCreators = updatedFollowed,
+                    blockedJanitorCreators = updatedBlocked,
+                )
+            )
+        }
+    }
+
     var searchQuery by remember { mutableStateOf("") }
 
     var browseState by remember { mutableStateOf<JanitorLoadState>(JanitorLoadState.Loading) }
@@ -341,70 +470,171 @@ fun SettingJanitorPage() {
         else -> null
     }
 
-    val sortedFilteredItems: List<JanitorCharacter> = when (activeState) {
-        is JanitorLoadState.Success -> {
-            val normalizedFilterTags = filterTags.map { normalizeTag(it) }.toSet()
-            val items = if (normalizedFilterTags.isEmpty()) {
-                activeState.items
-            } else {
-                activeState.items.filter { character ->
-                    val charNormalizedTags = character.tags.map { normalizeTag(it) }.toSet()
-                    normalizedFilterTags.all { it in charNormalizedTags }
+    val sortedFilteredItems: List<JanitorCharacter> = remember(activeState, blockedCreators, filterTags, sortMode) {
+        when (activeState) {
+            is JanitorLoadState.Success -> {
+                val unblocked = activeState.items.filterNot { ch ->
+                    val cid = ch.resolvedCreatorId()
+                    val cname = ch.resolvedCreatorName()
+                    blockedCreators.any { isCreatorMatch(it, cid, cname) }
+                }
+                val normalizedFilterTags = filterTags.map { normalizeTag(it) }.toSet()
+                val items = if (normalizedFilterTags.isEmpty()) {
+                    unblocked
+                } else {
+                    unblocked.filter { character ->
+                        val charNormalizedTags = character.tags.map { normalizeTag(it) }.toSet()
+                        normalizedFilterTags.all { it in charNormalizedTags }
+                    }
+                }
+                when (sortMode) {
+                    "Name A-Z" -> items.sortedBy { it.name.lowercase() }
+                    "Name Z-A" -> items.sortedByDescending { it.name.lowercase() }
+                    else -> items
                 }
             }
-            when (sortMode) {
-                "Name A-Z" -> items.sortedBy { it.name.lowercase() }
-                "Name Z-A" -> items.sortedByDescending { it.name.lowercase() }
-                else -> items
-            }
+            else -> emptyList()
         }
-        else -> emptyList()
     }
 
-    fun loadBrowse(tab: String = "trending", pageNum: Int = 1, append: Boolean = false) {
+    fun loadBrowse(
+        tab: String = "trending",
+        pageNum: Int = 1,
+        append: Boolean = false,
+        activeTags: Set<String> = filterTags,
+    ) {
+        if (!settings.displaySetting.enableJanitorHub) {
+            browseState = JanitorLoadState.Error("JanitorAI Hub is disabled in About DomChat")
+            isLoadingMore = false
+            return
+        }
         scope.launch {
             try {
                 if (!append) {
                     browseState = JanitorLoadState.Loading
+                    hasMoreBrowse = true
                 } else {
                     isLoadingMore = true
                 }
-                val response = withContext(Dispatchers.IO) {
-                    httpClient.execute(
-                        PlatformHttpRequest(
-                            method = "GET",
-                            url = "$JANITOR_BASE_URL/api/browse?tab=$tab&page=$pageNum",
-                        )
-                    )
-                }
-                if (response.statusCode in 200..299) {
-                    val json = String(response.body, charset = Charsets.UTF_8)
-                    val list = JsonInstant.decodeFromString<JanitorListResponse>(json)
-                    val newItems = (list.bots + list.characters + list.results).distinctBy { it.id }
-                    withContext(Dispatchers.Main) {
-                        if (append) {
-                            val existing = (browseState as? JanitorLoadState.Success)?.items ?: emptyList()
-                            browseState = JanitorLoadState.Success((existing + newItems).distinctBy { it.id })
-                            isLoadingMore = false
-                        } else {
-                            browseState = JanitorLoadState.Success(newItems.distinctBy { it.id })
+                val normalizedTagQuery = activeTags
+                    .map { normalizeTag(it) }
+                    .filter { it.isNotBlank() }
+                    .joinToString(",")
+                val tagsPart = if (normalizedTagQuery.isNotBlank()) {
+                    "&tags=${normalizedTagQuery.urlEncode()}&min_count=20"
+                } else ""
+                var lastErr: String? = null
+                var succeeded = false
+                for (attempt in 0 until 3) {
+                    try {
+                        val existingSnapshot = if (append) (browseState as? JanitorLoadState.Success)?.items ?: emptyList() else emptyList()
+                        val bufferedSnapshot = if (append) browseOverflowBuffer else emptyList()
+                        val result = withContext(Dispatchers.IO) {
+                            suspend fun fetchBrowsePage(targetPage: Int): Triple<List<JanitorCharacter>, Int, Boolean>? {
+                                val response = httpClient.execute(
+                                    PlatformHttpRequest(
+                                        method = "GET",
+                                        url = "$JANITOR_BASE_URL/api/browse?tab=$tab&page=$targetPage$tagsPart",
+                                    )
+                                )
+                                if (response.statusCode !in 200..299) {
+                                    lastErr = "HTTP ${response.statusCode}"
+                                    return null
+                                }
+                                val json = String(response.body, charset = Charsets.UTF_8)
+                                val list = JsonInstant.decodeFromString<JanitorListResponse>(json)
+                                val pageItems = (list.bots + list.characters + list.results).distinctBy { it.id }
+                                val nextP = if (list.nextPage > targetPage) list.nextPage else targetPage + 1
+                                val more = list.hasMore && pageItems.isNotEmpty()
+                                return Triple(pageItems, nextP, more)
+                            }
+
+                            val normalizedTags = activeTags.map { normalizeTag(it) }.toSet()
+                            fun matchesBrowseFilters(ch: JanitorCharacter): Boolean {
+                                val cid = ch.resolvedCreatorId()
+                                val cname = ch.resolvedCreatorName()
+                                if (blockedCreators.any { isCreatorMatch(it, cid, cname) }) return false
+                                if (normalizedTags.isEmpty()) return true
+                                val charTags = ch.tags.map { normalizeTag(it) }.toSet()
+                                return normalizedTags.all { it in charTags }
+                            }
+
+                            val firstFetch = fetchBrowsePage(pageNum)
+                            if (firstFetch != null) {
+                                val (newItems, firstNextPage, firstHasMore) = firstFetch
+                                var merged = (if (append) (existingSnapshot + bufferedSnapshot + newItems) else newItems).distinctBy { it.id }
+                                var resolvedNextPage = firstNextPage
+                                var resolvedHasMore = firstHasMore
+                                var nextBuffer: List<JanitorCharacter> = emptyList()
+
+                                val matchingItems = merged.filter(::matchesBrowseFilters)
+                                if (matchingItems.size % 2 != 0 && resolvedHasMore) {
+                                    if (!append) {
+                                        // Initial page has an odd visible count: fetch next page and pull 1 matching item so both columns stay uniform.
+                                        val extraFetch = fetchBrowsePage(resolvedNextPage)
+                                        if (extraFetch != null) {
+                                            val (extraItems, extraNextPage, extraHasMore) = extraFetch
+                                            resolvedNextPage = extraNextPage
+                                            resolvedHasMore = extraHasMore
+                                            val seenIds = merged.map { it.id }.toHashSet()
+                                            val freshExtra = extraItems.filter { it.id !in seenIds }
+                                            val firstMatchingExtra = freshExtra.firstOrNull(::matchesBrowseFilters)
+                                            if (firstMatchingExtra != null) {
+                                                merged = merged + firstMatchingExtra
+                                                nextBuffer = freshExtra.filter { it.id != firstMatchingExtra.id }
+                                            } else {
+                                                merged = (merged + freshExtra).distinctBy { it.id }
+                                            }
+                                        }
+                                    } else {
+                                        // Hold back the last trailing matching item in buffer so the 2-column grid stays even and Load More reveals it next.
+                                        val lastMatchingId = matchingItems.last().id
+                                        nextBuffer = listOf(matchingItems.last())
+                                        merged = merged.filterNot { it.id == lastMatchingId }
+                                    }
+                                }
+                                Triple(Triple(merged, nextBuffer, resolvedNextPage), resolvedHasMore, Unit)
+                            } else {
+                                null
+                            }
                         }
+                        if (result != null) {
+                            val (mergedAndMeta, resolvedHasMore, _) = result
+                            val (merged, nextBuffer, resolvedNextPage) = mergedAndMeta
+                            withContext(Dispatchers.Main) {
+                                nextBrowsePage = resolvedNextPage
+                                hasMoreBrowse = resolvedHasMore
+                                browseOverflowBuffer = nextBuffer
+                                browseState = JanitorLoadState.Success(merged)
+                                if (append) isLoadingMore = false
+                            }
+                            succeeded = true
+                            break
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastErr = e.message ?: e.toString()
                     }
-                } else {
+                    if (attempt < 2) delay(550L * (attempt + 1))
+                }
+                if (!succeeded) {
                     withContext(Dispatchers.Main) {
                         if (append) isLoadingMore = false
-                        // Retain existing items on error instead of wiping them
                         val existing = (browseState as? JanitorLoadState.Success)?.items
+                        val errMsg = lastErr ?: "Network error"
                         if (existing != null && existing.isNotEmpty()) {
                             toaster.show(
-                                message = "Failed to load more characters. Server returned HTTP ${response.statusCode}.",
+                                message = "Failed to load more characters ($errMsg).",
                                 type = ToastType.Error,
                             )
                         } else {
-                            browseState = JanitorLoadState.Error("HTTP ${response.statusCode}")
+                            browseState = JanitorLoadState.Error(errMsg)
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     if (append) isLoadingMore = false
@@ -427,100 +657,137 @@ fun SettingJanitorPage() {
             try {
                 searchState = JanitorLoadState.Loading
                 val trimmedQuery = searchQuery.trim()
-                val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").find(trimmedQuery)?.value
+                val uuid = JANITOR_UUID_REGEX.find(trimmedQuery)?.value
+                var lastErr: String? = null
+                var succeeded = false
 
-                if (uuid != null) {
-                    // UUID present (raw UUID or pasted character URL): POST to /api/extract
-                    val body = JsonInstant.encodeToString(JanitorExtractRequest(botId = uuid, characterId = uuid)).toByteArray()
-                    val response = withContext(Dispatchers.IO) {
-                        httpClient.execute(
-                            PlatformHttpRequest(
-                                method = "POST",
-                                url = "$JANITOR_BASE_URL/api/extract",
-                                body = body,
-                                mediaType = "application/json",
-                            )
-                        )
-                    }
-                    if (response.statusCode in 200..299) {
-                        val json = String(response.body, charset = Charsets.UTF_8)
-                        val extract = JsonInstant.decodeFromString<JanitorExtractResponse>(json)
-                        withContext(Dispatchers.Main) {
-                            searchState = JanitorLoadState.Success(listOf(
-                                JanitorCharacter(
-                                    id = extract.id ?: "",
-                                    name = extract.name ?: "Imported Character",
-                                    creator = extract.creator ?: extract.creatorName,
-                                    bio = extract.bio,
-                                    description = extract.description,
-                                    characterVersion = extract.characterVersion,
-                                    tags = extract.tags,
-                                    avatarHash = extract.avatarHash ?: extract.avatarHash2,
-                                    systemPrompt = extract.systemPrompt,
-                                    firstMessage = extract.firstMessage,
-                                    alternateGreetings = extract.alternateGreetings,
+                for (attempt in 0 until 3) {
+                    // Abort stale retry if the user typed a different query
+                    if (searchQuery.trim() != trimmedQuery) return@launch
+                    try {
+                        if (uuid != null) {
+                            val parsedChar = withContext(Dispatchers.IO) {
+                                val body = JsonInstant.encodeToString(JanitorExtractRequest(botId = uuid, characterId = uuid)).toByteArray()
+                                val response = httpClient.execute(
+                                    PlatformHttpRequest(
+                                        method = "POST",
+                                        url = "$JANITOR_BASE_URL/api/extract",
+                                        body = body,
+                                        mediaType = "application/json",
+                                    )
                                 )
-                            ))
+                                if (response.statusCode in 200..299) {
+                                    val json = String(response.body, charset = Charsets.UTF_8)
+                                    val extract = JsonInstant.decodeFromString<JanitorExtractResponse>(json)
+                                    JanitorCharacter(
+                                        id = extract.id ?: "",
+                                        name = extract.name ?: "Imported Character",
+                                        creator = extract.creator ?: extract.creatorName,
+                                        creatorId = extract.creatorId,
+                                        creatorVerified = extract.creatorVerified,
+                                        bio = extract.bio,
+                                        description = extract.description,
+                                        characterVersion = extract.characterVersion,
+                                        tags = extract.tags,
+                                        avatarHash = extract.avatarHash ?: extract.avatarHash2,
+                                        systemPrompt = extract.systemPrompt,
+                                        firstMessage = extract.firstMessage,
+                                        alternateGreetings = extract.alternateGreetings,
+                                        chatCount = extract.chatCount,
+                                        messageCount = extract.messageCount,
+                                        totalTokens = extract.totalTokens,
+                                        isNsfw = extract.isNsfw,
+                                    )
+                                } else {
+                                    lastErr = "Failed to load character. Server returned HTTP ${response.statusCode}."
+                                    null
+                                }
+                            }
+                            if (parsedChar != null) {
+                                withContext(Dispatchers.Main) {
+                                    searchState = JanitorLoadState.Success(listOf(parsedChar))
+                                }
+                                succeeded = true
+                                break
+                            }
+                        } else {
+                            val encodedQuery = trimmedQuery.urlEncode()
+                            val sortParam = when (feedMode) {
+                                "Popular" -> "popular"
+                                "Trending" -> "trending"
+                                "Trending 24h" -> "24h"
+                                else -> "latest"
+                            }
+                            val parsedList = withContext(Dispatchers.IO) {
+                                val response = httpClient.execute(
+                                    PlatformHttpRequest(
+                                        method = "GET",
+                                        url = "$JANITOR_BASE_URL/api/search?q=$encodedQuery&sort=$sortParam",
+                                    )
+                                )
+                                if (response.statusCode in 200..299) {
+                                    val json = String(response.body, charset = Charsets.UTF_8)
+                                    val list = JsonInstant.decodeFromString<JanitorListResponse>(json)
+                                    (list.bots + list.characters + list.results).distinctBy { it.id }
+                                } else {
+                                    lastErr = "Search failed. Server returned HTTP ${response.statusCode}."
+                                    null
+                                }
+                            }
+                            if (parsedList != null) {
+                                withContext(Dispatchers.Main) {
+                                    searchState = JanitorLoadState.Success(parsedList)
+                                }
+                                succeeded = true
+                                break
+                            }
                         }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            searchState = JanitorLoadState.Error("Failed to load character. Server returned HTTP ${response.statusCode}. Please try again later.")
-                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastErr = "Search failed (${e.message ?: "network error"})."
                     }
-                } else {
-                    // Normal query: search bots and creators via /api/search
-                    val encodedQuery = trimmedQuery.urlEncode()
-                    val sortParam = when (feedMode) {
-                        "Popular" -> "popular"
-                        "Trending" -> "trending"
-                        "Trending 24h" -> "24h"
-                        else -> "latest"
-                    }
-                    val response = withContext(Dispatchers.IO) {
-                        httpClient.execute(
-                            PlatformHttpRequest(
-                                method = "GET",
-                                url = "$JANITOR_BASE_URL/api/search?q=$encodedQuery&sort=$sortParam",
-                            )
-                        )
-                    }
-                    if (response.statusCode in 200..299) {
-                        val json = String(response.body, charset = Charsets.UTF_8)
-                        val list = JsonInstant.decodeFromString<JanitorListResponse>(json)
-                        withContext(Dispatchers.Main) {
-                            searchState = JanitorLoadState.Success((list.bots + list.characters + list.results).distinctBy { it.id })
-                        }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            searchState = JanitorLoadState.Error("Search failed. Server returned HTTP ${response.statusCode}. Please try again later.")
-                        }
+                    if (attempt < 2) delay(550L * (attempt + 1))
+                }
+
+                if (!succeeded && searchQuery.trim() == trimmedQuery) {
+                    withContext(Dispatchers.Main) {
+                        searchState = JanitorLoadState.Error(lastErr ?: "Search failed. Please try again.")
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    searchState = JanitorLoadState.Error("An unexpected error occurred. Please try again later.")
+                    searchState = JanitorLoadState.Error("An unexpected error occurred. Please try again.")
                 }
             }
         }
     }
 
-    LaunchedEffect(selectedTab, feedMode) {
+    LaunchedEffect(feedMode, filterTags) {
+        if (openedDirectlyToCreator && activeCreatorProfile != null) {
+            isTabSwitching = false
+            return@LaunchedEffect
+        }
         isTabSwitching = true
         page = 1
+        nextBrowsePage = 2
+        hasMoreBrowse = true
+        browseOverflowBuffer = emptyList()
         try {
-            if (selectedTab != 2) {
-                val tab = when (feedMode) {
-                    "Popular" -> "popular"
-                    "Trending" -> "trending"
-                    "Trending 24h" -> "24h"
-                    else -> "latest"
-                }
-                loadBrowse(tab, page)
-            } else if (searchQuery.isBlank()) {
-                searchState = JanitorLoadState.Success(emptyList())
+            val tab = when (feedMode) {
+                "Popular" -> "popular"
+                "Trending" -> "trending"
+                "Trending 24h" -> "24h"
+                else -> "latest"
             }
+            loadBrowse(tab, 1, append = false, activeTags = filterTags)
         } finally {
             isTabSwitching = false
+        }
+        if (searchQuery.isNotBlank()) {
+            loadSearch()
         }
     }
 
@@ -535,13 +802,34 @@ fun SettingJanitorPage() {
         }
     }
 
-    // Re-trigger search when feedMode changes if there is an active query
-    LaunchedEffect(feedMode) {
-        if (searchQuery.isNotBlank()) {
-            loadSearch()
+    // Keep the 2-column JAI Hub grid balanced if local creator blocking leaves an odd visible count
+    LaunchedEffect(sortedFilteredItems.size, browseOverflowBuffer.size, blockedCreators.size, searchQuery, hubTab) {
+        if (
+            hubTab == 0 &&
+            searchQuery.isBlank() &&
+            !isLoading &&
+            !isLoadingMore &&
+            sortedFilteredItems.isNotEmpty() &&
+            sortedFilteredItems.size % 2 != 0 &&
+            browseOverflowBuffer.isNotEmpty()
+        ) {
+            val currentItems = (browseState as? JanitorLoadState.Success)?.items ?: return@LaunchedEffect
+            val normalizedTags = filterTags.map { normalizeTag(it) }.toSet()
+            val matchFromBuffer = browseOverflowBuffer.firstOrNull { ch ->
+                val cid = ch.resolvedCreatorId()
+                val cname = ch.resolvedCreatorName()
+                val unblocked = blockedCreators.none { isCreatorMatch(it, cid, cname) }
+                val tagOk = normalizedTags.isEmpty() || normalizedTags.all { it in ch.tags.map { t -> normalizeTag(t) }.toSet() }
+                unblocked && tagOk
+            }
+            if (matchFromBuffer != null) {
+                browseOverflowBuffer = browseOverflowBuffer.filterNot { it.id == matchFromBuffer.id }
+                browseState = JanitorLoadState.Success((currentItems + matchFromBuffer).distinctBy { it.id })
+            }
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
@@ -553,74 +841,130 @@ fun SettingJanitorPage() {
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
-        Column(
+        val density = LocalDensity.current
+        val botsGridState = rememberLazyGridState()
+        val creatorsListState = rememberLazyListState()
+        val followingListState = rememberLazyListState()
+
+        val tabCollapseRangePx = with(density) { 84.dp.toPx() }
+        val targetTabCollapsePx by remember(hubTab) {
+            derivedStateOf {
+                val offsetPx = when (hubTab) {
+                    0 -> if (botsGridState.firstVisibleItemIndex > 0) tabCollapseRangePx else botsGridState.firstVisibleItemScrollOffset.toFloat()
+                    1 -> if (creatorsListState.firstVisibleItemIndex > 0) tabCollapseRangePx else creatorsListState.firstVisibleItemScrollOffset.toFloat()
+                    else -> if (followingListState.firstVisibleItemIndex > 0) tabCollapseRangePx else followingListState.firstVisibleItemScrollOffset.toFloat()
+                }
+                offsetPx.coerceIn(0f, tabCollapseRangePx)
+            }
+        }
+        val tabCollapsePx by animateFloatAsState(
+            targetValue = targetTabCollapsePx,
+            animationSpec = spring(dampingRatio = 0.94f, stiffness = 1200f),
+            label = "janitor_tab_collapse",
+        )
+        val tabOverlayAlpha = (1f - (tabCollapsePx / (tabCollapseRangePx * 0.85f))).coerceIn(0f, 1f)
+
+        Box(
             modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
+                .clipToBounds(),
         ) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                    // Header items: scroll away with cards (only OneUITopAppBar stays sticky)
-                    item(
-                        span = { GridItemSpan(maxLineSpan) }
+        AnimatedContent(
+            targetState = hubTab,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = targetState > initialState
+                (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 360f)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 360f)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(140)))
+            },
+            label = "janitor_hub_main_tabs",
+        ) { currentHubTab ->
+            when (currentHubTab) {
+                0 -> {
+                    val botsCanScrollBack by remember { derivedStateOf { botsGridState.canScrollBackward } }
+                    val botsTopFadeState = animateFloatAsState(
+                        targetValue = if (botsCanScrollBack) 1f else 0f,
+                        animationSpec = tween(200),
+                        label = "bots_top_fade",
+                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        state = botsGridState,
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .settingsEdgeBlur(
+                                gridState = botsGridState,
+                                topInsetDp = 0.dp,
+                            )
+                            .fadeEdges(
+                                topProgress = { botsTopFadeState.value },
+                                fadeHeight = 96f,
+                                edgeColor = Color(0xFF000000),
+                            ),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 100.dp,
+                            bottom = 120.dp + innerPadding.calculateBottomPadding(),
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Column(
+                // Search Bar -> Feed/Sort/Filter controls
+                item(
+                    span = { GridItemSpan(maxLineSpan) },
+                    key = "bots_unified_header",
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        // Search bar (full width, text queries and Janitor bot URLs)
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    "Search characters or paste link...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF8A8A96)) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = Color(0xFF8A8A96))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = AppShapes.SearchField,
+                            colors = appFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Search bar (full width, text queries and Janitor bot URLs)
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = {
-                                    Text(
-                                        "Search characters or paste link...",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF8A8A96)) },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = Color(0xFF8A8A96))
+                                .clip(AppShapes.SearchField)
+                                .border(
+                                    0.5.dp,
+                                    LiquidGlassTokens.SpecularBorderSubtle,
+                                    AppShapes.SearchField,
+                                ),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onSearch = {
+                                    if (searchQuery.isNotBlank()) {
+                                        scope.launch {
+                                            loadSearch()
                                         }
                                     }
                                 },
-                                singleLine = true,
-                                shape = AppShapes.SearchField,
-                                colors = appFieldColors(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(AppShapes.SearchField)
-                                    .border(
-                                        0.5.dp,
-                                        LiquidGlassTokens.SpecularBorderSubtle,
-                                        AppShapes.SearchField,
-                                    ),
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                    imeAction = androidx.compose.ui.text.input.ImeAction.Search
-                                ),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                    onSearch = {
-                                        if (searchQuery.isNotBlank()) {
-                                            scope.launch {
-                                                loadSearch()
-                                            }
-                                        }
-                                    },
-                                ),
-                            )
+                            ),
+                        )
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
                             // Controls row: Feed mode dropdown + Sort & Filter buttons
                             Row(
@@ -638,7 +982,10 @@ fun SettingJanitorPage() {
                                             .background(Color(0xFF000000))
                                             .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, RoundedCornerShape(20.dp)),
                                         color = Color.Transparent,
-                                        onClick = { feedMenuOpen = true },
+                                        onClick = {
+                                            haptics.perform(HapticPattern.Pop)
+                                            feedMenuOpen = true
+                                        },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -719,7 +1066,10 @@ fun SettingJanitorPage() {
                                                 .background(Color(0xFF000000))
                                                 .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, RoundedCornerShape(20.dp)),
                                             color = Color.Transparent,
-                                            onClick = { sortMenuOpen = true },
+                                            onClick = {
+                                                haptics.perform(HapticPattern.Pop)
+                                                sortMenuOpen = true
+                                            },
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -792,7 +1142,10 @@ fun SettingJanitorPage() {
                                             .background(Color(0xFF000000))
                                             .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, RoundedCornerShape(20.dp)),
                                         color = Color.Transparent,
-                                        onClick = { filterMenuOpen = true },
+                                        onClick = {
+                                            haptics.perform(HapticPattern.Pop)
+                                            filterMenuOpen = true
+                                        },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -819,29 +1172,81 @@ fun SettingJanitorPage() {
                         }
                     }
 
-                    // Load error message if any
+                    // Load error message with Retry button (only shown after automatic retries fail)
                     loadError?.let { error ->
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = error,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFF6B6B),
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                            )
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "bots_load_error") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF000000),
+                                border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFFF6B6B),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            haptics.perform(HapticPattern.Pop)
+                                            if (searchQuery.isNotBlank()) {
+                                                loadSearch()
+                                            } else {
+                                                val tab = when (feedMode) {
+                                                    "Popular" -> "popular"
+                                                    "Trending" -> "trending"
+                                                    "Trending 24h" -> "24h"
+                                                    else -> "latest"
+                                                }
+                                                loadBrowse(tab, 1, append = false, activeTags = filterTags)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF000000),
+                                        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Content: loader below header when searching/loading initial items, empty state, or character cards
+                    // Content: shimmer skeleton grid while loading, empty state, or character cards
                     if (isLoading && currentItems.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                JanitorOrbitalLoader()
+                        if (filterTags.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "tag_scan_hint") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    JanitorOrbitalLoader(modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Scanning pages for matching characters...",
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.65f),
+                                    )
+                                }
                             }
+                        }
+                        items(6, key = { "bot_skel_$it" }) {
+                            JanitorBotCardSkeleton()
                         }
                     } else if (!isLoading && sortedFilteredItems.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -875,68 +1280,123 @@ fun SettingJanitorPage() {
                         }
                     }
 
-                    // Load more button spanning both columns
-                    if (!isLoadingMore && currentItems.isNotEmpty() && searchQuery.isBlank()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Surface(
-                                    modifier = Modifier
-                                        .widthIn(max = 200.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(Color(0xFF000000))
-                                        .border(
-                                            0.5.dp,
-                                            LiquidGlassTokens.SpecularBorderSubtle,
-                                            RoundedCornerShape(20.dp)
-                                        ),
-                                    color = Color.Transparent,
-                                    onClick = {
-                                        haptics.perform(HapticPattern.Pop)
-                                        page++
-                                        val tab = when (feedMode) {
-                                            "Popular" -> "popular"
-                                            "Trending" -> "trending"
-                                            "Trending 24h" -> "24h"
-                                            else -> "latest"
-                                        }
-                                        loadBrowse(tab, page, append = true)
+                    // Smooth animated Load More pill (scans multiple pages when tag filters are active)
+                    if (hasMoreBrowse && currentItems.isNotEmpty() && searchQuery.isBlank()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "bots_load_more") {
+                            JanitorAnimatedLoadMoreButton(
+                                isLoading = isLoadingMore,
+                                label = "Load More",
+                                loadingLabel = if (filterTags.isNotEmpty()) "Scanning pages..." else "Loading more...",
+                                onClick = {
+                                    page = nextBrowsePage
+                                    val tab = when (feedMode) {
+                                        "Popular" -> "popular"
+                                        "Trending" -> "trending"
+                                        "Trending 24h" -> "24h"
+                                        else -> "latest"
                                     }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Load More",
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (isLoadingMore) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                JanitorOrbitalLoader(modifier = Modifier.size(32.dp))
-                            }
+                                    loadBrowse(tab, nextBrowsePage, append = true, activeTags = filterTags)
+                                },
+                            )
                         }
                     }
+                        }
+                        JanitorBottomFadeChin(modifier = Modifier.align(Alignment.BottomCenter))
+                        }
+                    }
+
+                1 -> {
+                    JanitorCreatorsTab(
+                        hubTab = hubTab,
+                        onSelectHubTab = { hubTab = it },
+                        topPadding = 100.dp,
+                        bottomPadding = innerPadding.calculateBottomPadding(),
+                        httpClient = httpClient,
+                        baseUrl = JANITOR_BASE_URL,
+                        followedCreators = followedCreators,
+                        blockedCreators = blockedCreators,
+                        onToggleFollow = { creator -> toggleFollowCreator(creator) },
+                        onUnblockCreator = { creator -> toggleBlockCreator(creator) },
+                        onOpenCreatorProfile = { target -> activeCreatorProfile = target },
+                        listState = creatorsListState,
+                    )
+                }
+
+                2 -> {
+                    JanitorFollowingTab(
+                        hubTab = hubTab,
+                        onSelectHubTab = { hubTab = it },
+                        topPadding = 100.dp,
+                        bottomPadding = innerPadding.calculateBottomPadding(),
+                        httpClient = httpClient,
+                        baseUrl = JANITOR_BASE_URL,
+                        followedCreators = followedCreators,
+                        onToggleFollow = { creator -> toggleFollowCreator(creator) },
+                        onOpenCreatorProfile = { target -> activeCreatorProfile = target },
+                        onOpenLatestFeed = { bots, more ->
+                            latestFeedInitialBots = bots
+                            latestFeedInitialHasMore = more
+                            showLatestFeedOverlay = true
+                        },
+                        onSelectBot = { bot -> selectedCharacter = bot },
+                        listState = followingListState,
+                    )
                 }
             }
         }
+            // Collapsible main hub tab bar: stays outside AnimatedContent so horizontal tab switches never slide it,
+            // and scrolls cleanly upward off-screen above OneUITopAppBar so no frozen gap remains while browsing.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, -tabCollapsePx.roundToInt()) }
+                    .graphicsLayer { alpha = tabOverlayAlpha }
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 28.dp,
+                    ),
+            ) {
+                JanitorHubMainTabBar(
+                    selectedTab = hubTab,
+                    onSelectTab = { hubTab = it },
+                )
+            }
+        }
+    }
+
+    // Smooth sliding full-screen Latest Feed view
+    JanitorLatestFeedOverlay(
+        visible = showLatestFeedOverlay,
+        initialBots = latestFeedInitialBots,
+        initialHasMore = latestFeedInitialHasMore,
+        followedCreators = followedCreators,
+        httpClient = httpClient,
+        baseUrl = JANITOR_BASE_URL,
+        onSelectBot = { bot -> selectedCharacter = bot },
+        onClose = { showLatestFeedOverlay = false },
+    )
+
+    // Smooth sliding bannerless Creator Profile overlay
+    JanitorCreatorProfileOverlay(
+        target = activeCreatorProfile,
+        httpClient = httpClient,
+        baseUrl = JANITOR_BASE_URL,
+        followedCreators = followedCreators,
+        blockedCreators = blockedCreators,
+        onToggleFollow = { creator -> toggleFollowCreator(creator) },
+        onToggleBlock = { creator -> toggleBlockCreator(creator) },
+        onSelectBot = { bot -> selectedCharacter = bot },
+        onClose = {
+            if (openedDirectlyToCreator && navController.previousBackStackEntry != null) {
+                navController.popBackStack()
+            } else {
+                activeCreatorProfile = null
+            }
+        },
+    )
+    }
 
     // Filter Dialog
     if (filterMenuOpen) {
@@ -960,7 +1420,10 @@ fun SettingJanitorPage() {
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        IconButton(onClick = { filterMenuOpen = false }) {
+                        IconButton(onClick = {
+                            haptics.perform(HapticPattern.Pop)
+                            filterMenuOpen = false
+                        }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
@@ -1000,10 +1463,16 @@ fun SettingJanitorPage() {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { filterTags = emptySet() }) {
+                        TextButton(onClick = {
+                            haptics.perform(HapticPattern.Pop)
+                            filterTags = emptySet()
+                        }) {
                             Text("Reset", color = Color(0xFF8A8A96))
                         }
-                        TextButton(onClick = { filterMenuOpen = false }) {
+                        TextButton(onClick = {
+                            haptics.perform(HapticPattern.Success)
+                            filterMenuOpen = false
+                        }) {
                             Text("Apply", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1012,10 +1481,21 @@ fun SettingJanitorPage() {
         }
     }
 
+    var pendingCreatorFromSheet by remember { mutableStateOf<JanitorProfileTarget?>(null) }
+
     selectedCharacter?.let { character ->
         JanitorCharacterInspectorSheet(
             character = character,
-            onDismiss = { selectedCharacter = null },
+            onDismiss = {
+                selectedCharacter = null
+                pendingCreatorFromSheet?.let { target ->
+                    pendingCreatorFromSheet = null
+                    activeCreatorProfile = target
+                }
+            },
+            onOpenCreatorProfile = { target ->
+                pendingCreatorFromSheet = target
+            },
             httpClient = httpClient,
             assistantVM = assistantVM,
             settings = settings,
@@ -1031,6 +1511,7 @@ fun SettingJanitorPage() {
 private fun JanitorCharacterInspectorSheet(
     character: JanitorCharacter,
     onDismiss: () -> Unit,
+    onOpenCreatorProfile: (JanitorProfileTarget) -> Unit,
     httpClient: PlatformHttpClient,
     assistantVM: AssistantVM,
     settings: Settings,
@@ -1052,7 +1533,8 @@ private fun JanitorCharacterInspectorSheet(
         settings.assistants.any { it.name.trim().equals(character.name.trim(), ignoreCase = true) }
     }
 
-    var sheetSelectedTab by remember { mutableIntStateOf(0) }
+    var sheetSelectedTab by rememberSaveable(character.id) { mutableIntStateOf(0) }
+    var activeGreetingIndex by rememberSaveable(character.id) { mutableIntStateOf(0) }
     val sheetTabTitles = listOf("Notes", "Personality", "Greetings")
 
     var fullExtract by remember(character.id) { mutableStateOf<JanitorExtractResponse?>(null) }
@@ -1105,10 +1587,12 @@ private fun JanitorCharacterInspectorSheet(
                     onBackground = Color(0xFFF2F2F7),
                 )
             ) {
+                var sheetViewportHeightPx by remember { mutableIntStateOf(0) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight()
+                        .onSizeChanged { if (it.height > 0) sheetViewportHeightPx = it.height }
                 ) {
             val sheetScrollState = rememberScrollState()
             Column(
@@ -1125,34 +1609,55 @@ private fun JanitorCharacterInspectorSheet(
                             .fillMaxWidth()
                             .height(340.dp)
                             .then(
-                                if (imageUrl.isNotBlank()) Modifier.clickable { showFullScreenImage = true }
+                                if (imageUrl.isNotBlank()) Modifier.clickable {
+                                    haptics.perform(HapticPattern.Pop)
+                                    showFullScreenImage = true
+                                }
                                 else Modifier
                             )
                     ) {
+                        val heroPlaceholder = painterResource(id = R.drawable.placeholder_dark)
+                        Image(
+                            painter = heroPlaceholder,
+                            contentDescription = if (imageUrl.isBlank()) character.name else null,
+                            modifier = Modifier.fillMaxSize(),
+                            alignment = Alignment.TopCenter,
+                            contentScale = ContentScale.Crop,
+                        )
                         if (imageUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = imageUrl,
-                                contentDescription = character.name,
-                                modifier = Modifier.fillMaxSize(),
-                                alignment = Alignment.TopCenter,
-                                contentScale = ContentScale.Crop,
-                                placeholder = painterResource(id = R.drawable.default_generical_pfp),
-                                fallback = painterResource(id = R.drawable.default_generical_pfp),
+                            val heroContext = LocalContext.current
+                            val heroRequest = remember(imageUrl, heroContext) {
+                                ImageRequest.Builder(heroContext)
+                                    .data(imageUrl)
+                                    .precision(Precision.INEXACT)
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            var heroLoadedInstant by remember(imageUrl) { mutableStateOf(false) }
+                            var heroLoadedAnimated by remember(imageUrl) { mutableStateOf(false) }
+                            val heroAlpha by animateFloatAsState(
+                                targetValue = if (heroLoadedAnimated) 1f else 0f,
+                                animationSpec = tween(220),
+                                label = "jai_hero_img_fade",
                             )
-                        } else {
-                            Box(
+                            AsyncImage(
+                                model = heroRequest,
+                                contentDescription = character.name,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFF000000)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Person,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(32.dp),
-                                    tint = Color.White.copy(alpha = 0.5f),
-                                )
-                            }
+                                    .graphicsLayer { alpha = if (heroLoadedInstant) 1f else heroAlpha },
+                                alignment = Alignment.TopCenter,
+                                contentScale = ContentScale.Crop,
+                                onSuccess = { state ->
+                                    if (state.result.dataSource == coil3.decode.DataSource.MEMORY_CACHE ||
+                                        state.result.dataSource == coil3.decode.DataSource.MEMORY
+                                    ) {
+                                        heroLoadedInstant = true
+                                    } else {
+                                        heroLoadedAnimated = true
+                                    }
+                                },
+                            )
                         }
                         Box(
                             modifier = Modifier
@@ -1193,24 +1698,62 @@ private fun JanitorCharacterInspectorSheet(
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = character.name.takeIf { it.isNotBlank() } ?: "Character",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = contentTextColor,
-                    )
-
-                    val displayCreator = character.creator ?: character.creatorName
-                    displayCreator?.let { creator ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Created by $creator",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.65f),
+                            text = character.name.takeIf { it.isNotBlank() } ?: "Character",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = contentTextColor,
                         )
+
+                        val displayCreator = (fullExtract?.creator ?: fullExtract?.creatorName ?: character.creator ?: character.creatorName)?.trim()
+                        val displayCreatorId = (fullExtract?.creatorId ?: character.resolvedCreatorId()).trim()
+                        val displayCreatorVerified = fullExtract?.creatorVerified ?: character.creatorVerified
+                        val sheetDismissForCreator = LocalSheetDismiss.current
+                        if (!displayCreator.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                onClick = {
+                                    haptics.perform(HapticPattern.Pop)
+                                    onOpenCreatorProfile(
+                                        JanitorProfileTarget(
+                                            id = displayCreatorId,
+                                            name = displayCreator,
+                                            isVerified = displayCreatorVerified,
+                                        )
+                                    )
+                                    sheetDismissForCreator?.invoke() ?: onDismiss()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = cardContainerColor,
+                                border = BorderStroke(0.5.dp, cardBorderColor),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = "Created by $displayCreator",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (displayCreatorVerified) {
+                                        Icon(Icons.Rounded.Verified, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(14.dp))
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
                     }
 
-                    // Greetings badge
+                    // Row 1: Scenario Greetings badge
                     val introsCount = (if (!character.firstMessage.isNullOrBlank() || !fullExtract?.firstMessage.isNullOrBlank()) 1 else 0) +
                         (fullExtract?.alternateGreetings ?: character.alternateGreetings).size
+                    val resolvedChats = maxOf(fullExtract?.chatCount ?: 0L, character.chatCount)
+                    val resolvedMsgs = maxOf(fullExtract?.messageCount ?: 0L, character.messageCount)
                     if (introsCount > 0) {
                         Box(
                             modifier = Modifier
@@ -1225,6 +1768,149 @@ private fun JanitorCharacterInspectorSheet(
                                 fontWeight = FontWeight.Medium,
                                 color = contentTextColor.copy(alpha = 0.9f)
                             )
+                        }
+                    } else if (isExtractLoading) {
+                        JanitorGlassSweepPill(modifier = Modifier.width(128.dp).height(24.dp), cornerRadius = 8.dp)
+                    }
+
+                    // Row 2: New line below Scenario Greetings + NSFW for Chats & Messages
+                    if (resolvedChats > 0L || resolvedMsgs > 0L || isExtractLoading) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (resolvedChats > 0L) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(cardContainerColor)
+                                        .border(0.5.dp, cardBorderColor, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = "${formatCompactCount(resolvedChats)} chats",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = contentTextColor.copy(alpha = 0.88f),
+                                        )
+                                    }
+                                }
+                            } else if (isExtractLoading) {
+                                JanitorGlassSweepPill(modifier = Modifier.width(78.dp).height(22.dp), cornerRadius = 8.dp)
+                            }
+                            if (resolvedMsgs > 0L) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(cardContainerColor)
+                                        .border(0.5.dp, cardBorderColor, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Forum, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = "${formatCompactCount(resolvedMsgs)} msgs",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = contentTextColor.copy(alpha = 0.88f),
+                                        )
+                                    }
+                                }
+                            } else if (isExtractLoading) {
+                                JanitorGlassSweepPill(modifier = Modifier.width(84.dp).height(22.dp), cornerRadius = 8.dp)
+                            }
+                        }
+                    }
+
+                    // Row 3: Permanent / Temporary / Total Token Estimates (liquid-glass light-sweep while loading)
+                    val permTokens = remember(fullExtract, character) {
+                        val serverPerm = fullExtract?.permanentTokens ?: 0
+                        if (serverPerm > 0) serverPerm
+                        else {
+                            val sp = fullExtract?.systemPrompt ?: character.systemPrompt.orEmpty()
+                            val sc = fullExtract?.scenario.orEmpty()
+                            if (sp.isNotBlank() || sc.isNotBlank()) ((sp.length + sc.length) / 4).coerceAtLeast(1) else 0
+                        }
+                    }
+                    val tempTokens = remember(fullExtract, character) {
+                        val serverTemp = fullExtract?.temporaryTokens ?: 0
+                        if (serverTemp > 0) serverTemp
+                        else {
+                            val fm = fullExtract?.firstMessage ?: character.firstMessage.orEmpty()
+                            if (fm.isNotBlank()) (fm.length / 4).coerceAtLeast(1) else 0
+                        }
+                    }
+                    val totalTokens = remember(fullExtract, character, permTokens, tempTokens) {
+                        val serverTot = maxOf(fullExtract?.totalTokens ?: 0, character.totalTokens)
+                        if (serverTot > 0) serverTot else (permTokens + tempTokens)
+                    }
+                    if (isExtractLoading || totalTokens > 0 || permTokens > 0 || tempTokens > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                Triple("Permanent", permTokens, isExtractLoading && permTokens == 0),
+                                Triple("Temporary", tempTokens, isExtractLoading && tempTokens == 0),
+                                Triple("Total Tokens", totalTokens, isExtractLoading && totalTokens == 0),
+                            ).forEach { (label, count, loadingThis) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cardContainerColor,
+                                    border = BorderStroke(0.5.dp, cardBorderColor),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = loadingThis,
+                                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                            label = "token_stat_$label",
+                                        ) { loading ->
+                                            if (loading) {
+                                                JanitorGlassSweepPill(modifier = Modifier.width(42.dp).height(15.dp), cornerRadius = 6.dp)
+                                            } else {
+                                                val formatted = when {
+                                                    count <= 0 -> "N/A"
+                                                    label == "Total Tokens" -> "$count"
+                                                    else -> "~$count"
+                                                }
+                                                Text(
+                                                    text = formatted,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            color = Color.White.copy(alpha = 0.56f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1267,7 +1953,7 @@ private fun JanitorCharacterInspectorSheet(
                         ?: fullExtract?.bio?.takeIf { it.isNotBlank() }
                         ?: character.description?.takeIf { it.isNotBlank() }
                         ?: character.bio.orEmpty()
-                    val cleanBlurb = cleanBlurbText(blurbRaw)
+                    val cleanBlurb = remember(blurbRaw) { cleanBlurbText(blurbRaw) }
                     if (cleanBlurb.isNotBlank()) {
                         val firstPara = cleanBlurb.split("\n\n").firstOrNull()?.trim().orEmpty()
                         if (firstPara.isNotBlank()) {
@@ -1282,15 +1968,51 @@ private fun JanitorCharacterInspectorSheet(
                         }
                     }
 
-                    // Primary Action: Import to Hub
+                    // Primary Action: Agency-grade Import to Hub button with liquid wave, radial emerald wipe & sparks
                     Spacer(modifier = Modifier.height(6.dp))
-                    val buttonBgColor by animateColorAsState(
+                    val importButtonScale by animateFloatAsState(
+                        targetValue = when {
+                            isImporting -> 0.978f
+                            importStatus == ImportStatus.SUCCESS -> 1.015f
+                            else -> 1f
+                        },
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 200f),
+                        label = "ImportButtonScale",
+                    )
+                    val radialWipeProgress = remember(character.id) { androidx.compose.animation.core.Animatable(0f) }
+                    val sparkProgress = remember(character.id) { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(importStatus) {
+                        if (importStatus == ImportStatus.SUCCESS) {
+                            radialWipeProgress.snapTo(0f)
+                            sparkProgress.snapTo(0f)
+                            launch {
+                                radialWipeProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+                            }
+                            launch {
+                                delay(120)
+                                sparkProgress.animateTo(1f, tween(760, easing = FastOutSlowInEasing))
+                            }
+                        } else {
+                            radialWipeProgress.snapTo(0f)
+                            sparkProgress.snapTo(0f)
+                        }
+                    }
+                    val waveTransition = rememberInfiniteTransition(label = "import_wave")
+                    val wavePos by waveTransition.animateFloat(
+                        initialValue = -0.4f,
+                        targetValue = 1.6f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1450, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                        label = "import_wave_pos",
+                    )
+                    val buttonBaseBgColor by animateColorAsState(
                         targetValue = when (importStatus) {
-                            ImportStatus.SUCCESS -> Color(0xFF2E7D32)
                             ImportStatus.ERROR -> Color(0xFFD32F2F)
                             else -> Color.White
                         },
-                        animationSpec = tween(300),
+                        animationSpec = tween(480, easing = FastOutSlowInEasing),
                         label = "ImportButtonBg",
                     )
 
@@ -1298,12 +2020,17 @@ private fun JanitorCharacterInspectorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .graphicsLayer {
+                                scaleX = importButtonScale
+                                scaleY = importButtonScale
+                            }
                             .clip(RoundedCornerShape(14.dp))
-                            .background(buttonBgColor)
+                            .background(buttonBaseBgColor)
                             .clickable(enabled = !isImporting && importStatus != ImportStatus.SUCCESS) {
                                 haptics.perform(HapticPattern.Pop)
                                 isImporting = true
                                 scope.launch {
+                                    val importStartMs = System.currentTimeMillis()
                                     try {
                                         val extractToUse = fullExtract ?: withContext(Dispatchers.IO) {
                                             val resp = httpClient.execute(
@@ -1317,6 +2044,13 @@ private fun JanitorCharacterInspectorSheet(
                                             if (resp.statusCode in 200..299) {
                                                 JsonInstant.decodeFromString<JanitorExtractResponse>(String(resp.body, charset = Charsets.UTF_8))
                                             } else null
+                                        }
+
+                                        // Artificially pace instant/cached imports so the liquid wave reads smoothly
+                                        val elapsedMs = System.currentTimeMillis() - importStartMs
+                                        val minWaveMs = 520L
+                                        if (elapsedMs < minWaveMs) {
+                                            delay(minWaveMs - elapsedMs)
                                         }
 
                                         if (extractToUse != null) {
@@ -1337,7 +2071,7 @@ private fun JanitorCharacterInspectorSheet(
                                             isImporting = false
                                             importStatus = ImportStatus.SUCCESS
                                             haptics.perform(HapticPattern.Success)
-                                            delay(1500)
+                                            delay(1750)
                                             onDismiss()
                                             toaster.show("Imported ${character.name}", ToastType.Success)
                                         } else {
@@ -1355,22 +2089,68 @@ private fun JanitorCharacterInspectorSheet(
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        // Continuous translucent wave while importing + radial emerald burst & micro sparks on success
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            if (isImporting) {
+                                val cx = wavePos * size.width
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.08f),
+                                            Color.Black.copy(alpha = 0.16f),
+                                            Color.Black.copy(alpha = 0.08f),
+                                            Color.Transparent,
+                                        ),
+                                        start = androidx.compose.ui.geometry.Offset(cx - size.width * 0.3f, 0f),
+                                        end = androidx.compose.ui.geometry.Offset(cx + size.width * 0.3f, size.height),
+                                    )
+                                )
+                            }
+                            val wipe = radialWipeProgress.value
+                            if (wipe > 0.001f) {
+                                val origin = androidx.compose.ui.geometry.Offset(size.width * 0.38f, size.height * 0.5f)
+                                val maxR = kotlin.math.hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
+                                drawCircle(
+                                    color = Color(0xFF1E7E34),
+                                    radius = maxR * wipe,
+                                    center = origin,
+                                )
+                            }
+                            val sp = sparkProgress.value
+                            if (sp in 0.02f..0.98f) {
+                                val origin = androidx.compose.ui.geometry.Offset(size.width * 0.38f, size.height * 0.5f)
+                                val sparkAlpha = (1f - sp).coerceIn(0f, 1f) * 0.85f
+                                val angles = listOf(-45.0, -135.0, 35.0, 145.0)
+                                angles.forEach { deg ->
+                                    val rad = Math.toRadians(deg)
+                                    val dist = 12f + 26f * sp
+                                    val px = origin.x + (kotlin.math.cos(rad) * dist).toFloat()
+                                    val py = origin.y + (kotlin.math.sin(rad) * dist).toFloat()
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = sparkAlpha),
+                                        radius = (2.6f * (1f - sp * 0.5f)).coerceAtLeast(0.8f),
+                                        center = androidx.compose.ui.geometry.Offset(px, py),
+                                    )
+                                }
+                            }
+                        }
                         AnimatedContent(
-                            targetState = importStatus,
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                            targetState = importStatus to isImporting,
+                            transitionSpec = { fadeIn(tween(340, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(240)) },
                             label = "ImportButtonContent",
-                        ) { status ->
+                        ) { (status, importingNow) ->
                             when (status) {
                                 ImportStatus.SUCCESS -> {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Imported",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp),
+                                        me.lucid.domchat.ui.motion.AnimatedCheckmarkPath(
+                                            modifier = Modifier.size(19.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.4.dp,
+                                            durationMs = 540,
                                         )
                                         Text("Imported!", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
                                     }
@@ -1390,12 +2170,18 @@ private fun JanitorCharacterInspectorSheet(
                                     }
                                 }
                                 else -> {
-                                    if (isImporting) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(22.dp),
-                                            color = Color.Black,
-                                            strokeWidth = 2.5.dp
-                                        )
+                                    if (importingNow) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        ) {
+                                            me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.Black,
+                                            )
+                                            Text("Importing...", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = Color.Black)
+                                        }
                                     } else {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1422,49 +2208,42 @@ private fun JanitorCharacterInspectorSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 3 Inspection Tabs (Notes, Personality, Greetings)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(cardContainerColor)
-                            .border(0.5.dp, cardBorderColor, RoundedCornerShape(14.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        sheetTabTitles.forEachIndexed { index, title ->
-                            val isSelected = sheetSelectedTab == index
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            Color.White.copy(alpha = 0.16f)
-                                        } else Color.Transparent
-                                    )
-                                    .clickable { sheetSelectedTab = index }
-                                    .padding(horizontal = 4.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) contentTextColor else contentTextColor.copy(alpha = 0.6f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    // 3 Inspection Tabs (Notes, Personality, Greetings) with spring-gliding glass pill
+                    me.lucid.domchat.ui.motion.LiquidGlassSegmentedTabs(
+                        tabs = sheetTabTitles,
+                        selectedIndex = sheetSelectedTab,
+                        onSelect = { sheetSelectedTab = it },
+                        height = 42.dp,
+                        fontSize = 13.sp,
+                        containerCornerRadius = 14.dp,
+                        thumbCornerRadius = 10.dp,
+                        containerColor = cardContainerColor,
+                        thumbColor = Color(0xFF000000),
+                    )
+
+                    val minTabFloorDp = with(LocalDensity.current) {
+                        if (!isExtractLoading && sheetScrollState.value > 0 && sheetViewportHeightPx > 0) {
+                            (sheetViewportHeightPx - 120).coerceAtLeast(0).toDp()
+                        } else {
+                            0.dp
                         }
                     }
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = minTabFloorDp),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
                     AnimatedContent<Int>(
                         targetState = sheetSelectedTab,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.TopStart,
                         transitionSpec = {
                             val isForward = targetState > initialState
                             (fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(220)) { width -> if (isForward) width / 4 else -width / 4 }) togetherWith
-                                (fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(180)) { width -> if (isForward) -width / 4 else width / 4 })
+                                (fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(180)) { width -> if (isForward) -width / 4 else width / 4 }) using
+                                SizeTransform(clip = false)
                         },
                         label = "JanitorSheetTabsContent"
                     ) { tab ->
@@ -1481,49 +2260,56 @@ private fun JanitorCharacterInspectorSheet(
                                     ?: character.bio
                                 val rawNotes = extractNotes.orEmpty()
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(cardContainerColor)
-                                        .border(0.5.dp, cardBorderColor, RoundedCornerShape(16.dp))
-                                        .padding(16.dp),
-                                ) {
-                                    if (isExtractLoading) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(100.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            JanitorOrbitalLoader(modifier = Modifier.size(36.dp))
-                                        }
-                                    } else {
+                                if (isExtractLoading) {
+                                    JanitorGlassContentLoader(
+                                        title = "Loading creator notes",
+                                        subtitle = "Preparing card description & formatting...",
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(cardContainerColor, RoundedCornerShape(16.dp))
+                                            .border(0.5.dp, cardBorderColor, RoundedCornerShape(16.dp))
+                                            .padding(16.dp),
+                                    ) {
                                         val notesContent = rawNotes
                                         if (notesContent.isNotBlank()) {
-                                            val hasHtml = remember(notesContent) {
-                                                notesContent.contains("<p", ignoreCase = true) ||
-                                                notesContent.contains("<div", ignoreCase = true) ||
-                                                notesContent.contains("<img", ignoreCase = true) ||
-                                                notesContent.contains("<span", ignoreCase = true) ||
-                                                notesContent.contains("<center", ignoreCase = true) ||
-                                                notesContent.contains("<h1", ignoreCase = true) ||
-                                                notesContent.contains("<h2", ignoreCase = true) ||
-                                                notesContent.contains("<h3", ignoreCase = true) ||
-                                                notesContent.contains("<br", ignoreCase = true) ||
-                                                notesContent.contains("<hr", ignoreCase = true)
+                                            val hasRichCss = remember(notesContent) {
+                                                RichHtmlDetector.isRichStyledHtmlBlock(notesContent) ||
+                                                    notesContent.contains("<style", ignoreCase = true)
                                             }
-                                            if (hasHtml) {
-                                                // SimpleHtmlBlock renders  tags natively via RenderImage.
-                                                SimpleHtmlBlock(html = notesContent)
-                                            } else {
-                                                // Convert bare image URLs to Markdown image syntax so every
-                                                // embedded image renders in-place via MarkdownBlock.
-                                                MarkdownBlock(
-                                                    content = formatRoleplayTextWithCdnImages(
-                                                        sanitizeHtml(notesContent)
+                                            val hasHtml = remember(notesContent) {
+                                                hasRichCss ||
+                                                    notesContent.contains("<p", ignoreCase = true) ||
+                                                    notesContent.contains("<div", ignoreCase = true) ||
+                                                    notesContent.contains("<img", ignoreCase = true) ||
+                                                    notesContent.contains("<span", ignoreCase = true) ||
+                                                    notesContent.contains("<center", ignoreCase = true) ||
+                                                    notesContent.contains("<details", ignoreCase = true) ||
+                                                    notesContent.contains("<h1", ignoreCase = true) ||
+                                                    notesContent.contains("<h2", ignoreCase = true) ||
+                                                    notesContent.contains("<h3", ignoreCase = true) ||
+                                                    notesContent.contains("<br", ignoreCase = true) ||
+                                                    notesContent.contains("<hr", ignoreCase = true)
+                                            }
+                                            when {
+                                                hasRichCss -> {
+                                                    RichHtmlCard(
+                                                        html = notesContent,
+                                                        modifier = Modifier.fillMaxWidth(),
                                                     )
-                                                )
+                                                }
+                                                hasHtml -> {
+                                                    SimpleHtmlBlock(html = notesContent)
+                                                }
+                                                else -> {
+                                                    MarkdownBlock(
+                                                        content = formatRoleplayTextWithCdnImages(
+                                                            sanitizeHtml(notesContent)
+                                                        )
+                                                    )
+                                                }
                                             }
                                         } else {
                                             Text(
@@ -1537,19 +2323,20 @@ private fun JanitorCharacterInspectorSheet(
                             }
                             1 -> {
                                 // Personality Tab — system prompt / definition
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(cardContainerColor)
-                                        .border(0.5.dp, cardBorderColor, RoundedCornerShape(16.dp))
-                                        .padding(16.dp),
-                                ) {
-                                    if (isExtractLoading) {
-                                        Box(modifier = Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
-                                            JanitorOrbitalLoader(modifier = Modifier.size(36.dp))
-                                        }
-                                    } else {
+                                if (isExtractLoading) {
+                                    JanitorGlassContentLoader(
+                                        title = "Loading personality",
+                                        subtitle = "Fetching character definition...",
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(cardContainerColor)
+                                            .border(0.5.dp, cardBorderColor, RoundedCornerShape(16.dp))
+                                            .padding(16.dp),
+                                    ) {
                                         val systemPrompt = fullExtract?.systemPrompt ?: character.systemPrompt ?: ""
                                         if (systemPrompt.isNotBlank()) {
                                             Text(
@@ -1570,9 +2357,10 @@ private fun JanitorCharacterInspectorSheet(
                             2 -> {
                                 // Greetings Tab — tabbed carousel matching Character Hub
                                 if (isExtractLoading) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
-                                        JanitorOrbitalLoader(modifier = Modifier.size(36.dp))
-                                    }
+                                    JanitorGlassContentLoader(
+                                        title = "Loading greetings",
+                                        subtitle = "Fetching intro & alternate scenarios...",
+                                    )
                                 } else {
                                     val allGreetings = remember(fullExtract, character) {
                                         val list = mutableListOf<String>()
@@ -1584,12 +2372,17 @@ private fun JanitorCharacterInspectorSheet(
                                         alts.filter { it.isNotBlank() && !isDummyGreeting(it) }.forEach { list.add(it) }
                                         list
                                     }
-                                    var activeGreetingIndex by rememberSaveable(character.id) { mutableIntStateOf(0) }
+                                    val formattedGreetings = remember(allGreetings) {
+                                        allGreetings.map { raw ->
+                                            formatRoleplayTextWithCdnImages(cleanHtmlImgToMarkdown(raw))
+                                        }
+                                    }
 
                                     if (allGreetings.isNotEmpty()) {
+                                        val safeIndex = activeGreetingIndex.coerceIn(0, allGreetings.lastIndex)
+                                        val greetingRowState = rememberLazyListState()
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             if (allGreetings.size > 1) {
-                                                val greetingRowState = rememberLazyListState()
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1604,8 +2397,8 @@ private fun JanitorCharacterInspectorSheet(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        items(allGreetings.size) { idx ->
-                                                            val isGreetingSelected = activeGreetingIndex == idx
+                                                        items(allGreetings.size, key = { it }) { idx ->
+                                                            val isGreetingSelected = safeIndex == idx
                                                             Box(
                                                                 modifier = Modifier
                                                                     .clip(RoundedCornerShape(8.dp))
@@ -1623,7 +2416,12 @@ private fun JanitorCharacterInspectorSheet(
                                                                         } else cardBorderColor,
                                                                         RoundedCornerShape(8.dp)
                                                                     )
-                                                                    .clickable { activeGreetingIndex = idx }
+                                                                    .clickable {
+                                                                        if (idx != safeIndex) {
+                                                                            haptics.perform(HapticPattern.Tick)
+                                                                            activeGreetingIndex = idx
+                                                                        }
+                                                                    }
                                                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                                                             ) {
                                                                 Text(
@@ -1638,17 +2436,23 @@ private fun JanitorCharacterInspectorSheet(
                                                 }
                                             }
 
-                                            val safeIndex = activeGreetingIndex.coerceIn(0, (allGreetings.size - 1).coerceAtLeast(0))
                                             AnimatedContent(
                                                 targetState = safeIndex,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                contentAlignment = Alignment.TopStart,
                                                 transitionSpec = {
                                                     val direction = if (targetState > initialState) 1 else -1
-                                                    (slideInHorizontally(animationSpec = tween(240)) { width -> width / 3 * direction } + fadeIn(animationSpec = tween(240))) togetherWith
-                                                        (slideOutHorizontally(animationSpec = tween(200)) { width -> -width / 3 * direction } + fadeOut(animationSpec = tween(200)))
+                                                    (slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { width -> (width / 5) * direction } +
+                                                        fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                                        (slideOutHorizontally(animationSpec = tween(160, easing = FastOutSlowInEasing)) { width -> (-width / 5) * direction } +
+                                                            fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))) using
+                                                        SizeTransform(clip = false) { _, _ ->
+                                                            tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                                                        }
                                                 },
                                                 label = "janitor_greetings_carousel"
                                             ) { currentIdx ->
-                                                val greetingText = allGreetings.getOrNull(currentIdx).orEmpty()
+                                                val greetingContent = formattedGreetings.getOrNull(currentIdx).orEmpty()
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1658,7 +2462,7 @@ private fun JanitorCharacterInspectorSheet(
                                                         .padding(16.dp)
                                                 ) {
                                                     MarkdownBlock(
-                                                        content = formatRoleplayTextWithCdnImages(cleanHtmlImgToMarkdown(greetingText)),
+                                                        content = greetingContent,
                                                     )
                                                 }
                                             }
@@ -1682,6 +2486,7 @@ private fun JanitorCharacterInspectorSheet(
                                 }
                             }
                         }
+                    }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp).navigationBarsPadding())
@@ -1713,15 +2518,22 @@ private fun JanitorCharacterInspectorSheet(
 }
 
     if (showFullScreenImage && imageUrl.isNotBlank()) {
+        val dismissImage: () -> Unit = {
+            haptics.perform(HapticPattern.Tick)
+            showFullScreenImage = false
+        }
         Dialog(
-            onDismissRequest = { showFullScreenImage = false },
+            onDismissRequest = dismissImage,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            LaunchedEffect(Unit) {
+                haptics.perform(HapticPattern.Pop)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.95f))
-                    .clickable { showFullScreenImage = false },
+                    .clickable { dismissImage() },
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
@@ -1733,7 +2545,7 @@ private fun JanitorCharacterInspectorSheet(
                 )
                 // Close button top-end
                 Surface(
-                    onClick = { showFullScreenImage = false },
+                    onClick = dismissImage,
                     shape = CircleShape,
                     color = Color(0xFF000000),
                     border = BorderStroke(0.5.dp, me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderSubtle),
@@ -1794,7 +2606,7 @@ private fun JanitorCharacterInspectorSheet(
  * with a rotating ring that pulses alpha, matching the unified 0xFF141520 glass theme.
  */
 @Composable
-private fun JanitorOrbitalLoader(modifier: Modifier = Modifier.size(54.dp)) {
+internal fun JanitorOrbitalLoader(modifier: Modifier = Modifier.size(54.dp)) {
     val infiniteTransition = rememberInfiniteTransition(label = "janitorOrbital")
     val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -1883,7 +2695,7 @@ private fun JanitorOrbitalLoader(modifier: Modifier = Modifier.size(54.dp)) {
 }
 
 @Composable
-private fun CharacterCard(
+internal fun CharacterCard(
     character: JanitorCharacter,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1906,75 +2718,174 @@ private fun CharacterCard(
             )
             .clickable(onClick = onClick),
     ) {
-        // Full-bleed avatar background
+        // Full-bleed avatar background (disable Coil CrossfadePainter which forces center alignment)
+        val placeholderPainter = painterResource(id = R.drawable.placeholder_dark)
+        Image(
+            painter = placeholderPainter,
+            contentDescription = if (imageUrl.isBlank()) character.name else null,
+            modifier = Modifier.fillMaxSize(),
+            alignment = Alignment.TopCenter,
+            contentScale = ContentScale.Crop,
+        )
         if (imageUrl.isNotBlank()) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = character.name,
-                modifier = Modifier.fillMaxSize(),
-                alignment = Alignment.TopCenter,
-                contentScale = ContentScale.Crop,
-                placeholder = painterResource(id = R.drawable.default_generical_pfp),
-                fallback = painterResource(id = R.drawable.default_generical_pfp),
+            val context = LocalContext.current
+            val imageRequest = remember(imageUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .size(360, 520)
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+            }
+            var loadedInstant by remember(imageUrl) { mutableStateOf(false) }
+            var loadedAnimated by remember(imageUrl) { mutableStateOf(false) }
+            val imageAlpha by animateFloatAsState(
+                targetValue = if (loadedAnimated) 1f else 0f,
+                animationSpec = tween(220),
+                label = "jai_card_img_fade",
             )
-        } else {
-            Box(
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = character.name,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(cardBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = Color.White.copy(alpha = 0.5f),
-                )
-            }
+                    .graphicsLayer { alpha = if (loadedInstant) 1f else imageAlpha },
+                alignment = Alignment.TopCenter,
+                contentScale = ContentScale.Crop,
+                onSuccess = { state ->
+                    if (state.result.dataSource == coil3.decode.DataSource.MEMORY_CACHE ||
+                        state.result.dataSource == coil3.decode.DataSource.MEMORY
+                    ) {
+                        loadedInstant = true
+                    } else {
+                        loadedAnimated = true
+                    }
+                },
+            )
         }
 
-        // Bottom vertical gradient scrim: transparent -> dark glass
+        // Bottom vertical gradient scrim: transparent -> pure black
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.42f)
+                .fillMaxHeight(0.50f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xFF000000).copy(alpha = 0.85f),
+                            Color(0xFF000000).copy(alpha = 0.55f),
+                            Color(0xFF000000).copy(alpha = 0.92f),
                         )
                     )
                 )
         )
 
-        // Bottom content: display name + tag row
+        // Bottom content: display name + chat/msg counts + tag row
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.Start
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val displayName = character.name.takeIf { it.isNotBlank() } ?: "Character"
             Text(
                 text = displayName,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 16.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = Color.White,
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Creator + Chat & Message counts directly on card
+            val creatorLabel = character.resolvedCreatorName()
+            if (creatorLabel.isNotBlank() || character.chatCount > 0L || character.messageCount > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (character.chatCount > 0L) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(Icons.Rounded.ChatBubbleOutline, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(10.dp))
+                            Text(
+                                text = formatCompactCount(character.chatCount),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (character.messageCount > 0L) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(Icons.Rounded.Forum, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(10.dp))
+                            Text(
+                                text = formatCompactCount(character.messageCount),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (creatorLabel.isNotBlank() && character.chatCount == 0L && character.messageCount == 0L) {
+                        Text(
+                            text = "@$creatorLabel",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            color = Color.White.copy(alpha = 0.68f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
 
-            // Horizontally scrollable tag pills — black glass, full words
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Horizontally scrollable tag pills with smooth left & right edge fades
+            val tagScrollState = rememberScrollState()
+            val canScrollTagsLeft by remember(tagScrollState) {
+                derivedStateOf { tagScrollState.canScrollBackward }
+            }
+            val canScrollTagsRight by remember(tagScrollState) {
+                derivedStateOf { tagScrollState.maxValue != Int.MAX_VALUE && tagScrollState.canScrollForward }
+            }
+            val leftTagFade = animateFloatAsState(
+                targetValue = if (canScrollTagsLeft) 1f else 0f,
+                animationSpec = tween(220),
+                label = "jai_card_tags_left_fade",
+            )
+            val rightTagFade = animateFloatAsState(
+                targetValue = if (canScrollTagsRight) 1f else 0f,
+                animationSpec = tween(220),
+                label = "jai_card_tags_right_fade",
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fadeHorizontalEdges(
+                        leftProgress = { leftTagFade.value },
+                        rightProgress = { rightTagFade.value },
+                        fadeWidthDp = 28.dp,
+                    )
+                    .horizontalScroll(tagScrollState),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                items(character.tags, key = { it }) { tagId ->
+                character.tags.forEach { tagId ->
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -2057,18 +2968,30 @@ private fun extractCleanChatName(name: String): String {
     return clean.ifBlank { name.trim() }
 }
 
+private val BLURB_STYLE_REGEX = Regex("""<style\b[^>]*>[\s\S]*?</style>""", RegexOption.IGNORE_CASE)
+private val BLURB_MD_IMG_REGEX = Regex("""!\[.*?\]\(.*?\)""")
+private val BLURB_RAW_IMG_URL_REGEX = Regex("""https?://[^\s<>"]+\.(?:png|jpg|jpeg|webp|gif)(\?[^\s<>"]*)?""", RegexOption.IGNORE_CASE)
+private val BLURB_BR_REGEX = Regex("""(?i)<br\s*/?>""")
+private val BLURB_P_CLOSE_REGEX = Regex("""(?i)</p>""")
+private val BLURB_HTML_TAG_REGEX = Regex("""<[^>]*>""")
+private val BLURB_DEC_ENTITY_REGEX = Regex("""&#(\d+);""")
+private val BLURB_HEX_ENTITY_REGEX = Regex("""&#x([0-9a-fA-F]+);""")
+
 /**
  * Strips HTML tags, Markdown images, raw image URLs, and unescapes common entities,
  * returning clean plain text for blurb and card descriptions.
  */
 private fun cleanBlurbText(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
-    return raw
-        .replace(Regex("""!\[.*?\]\(.*?\)"""), "")
-        .replace(Regex("""https?://[^\s<>"]+\.(?:png|jpg|jpeg|webp|gif)(\?[^\s<>"]*)?""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""(?i)<br\s*/?>"""), "\n")
-        .replace(Regex("""(?i)</p>"""), "\n\n")
-        .replace(Regex("""<[^>]*>"""), "")
+    // Slice to first 6KB so 240KB custom-CSS notes never stall the UI thread just to compute a 3-line blurb
+    val sample = if (raw.length > 6000) raw.substring(0, 6000) else raw
+    return sample
+        .replace(BLURB_STYLE_REGEX, "")
+        .replace(BLURB_MD_IMG_REGEX, "")
+        .replace(BLURB_RAW_IMG_URL_REGEX, "")
+        .replace(BLURB_BR_REGEX, "\n")
+        .replace(BLURB_P_CLOSE_REGEX, "\n\n")
+        .replace(BLURB_HTML_TAG_REGEX, "")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -2077,10 +3000,10 @@ private fun cleanBlurbText(raw: String?): String {
         .replace("&apos;", "'")
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
-        .replace(Regex("""&#(\d+);""")) { match ->
+        .replace(BLURB_DEC_ENTITY_REGEX) { match ->
             match.groupValues[1].toIntOrNull()?.let { it.toChar() }?.toString() ?: ""
         }
-        .replace(Regex("""&#x([0-9a-fA-F]+);""")) { match ->
+        .replace(BLURB_HEX_ENTITY_REGEX) { match ->
             match.groupValues[1].toIntOrNull(16)?.let { it.toChar() }?.toString() ?: ""
         }
         .lines()

@@ -3,9 +3,16 @@ package me.lucid.domchat.data.ai.transformers
 import me.lucid.ai.core.MessageRole
 import me.lucid.ai.ui.UIMessage
 import me.lucid.ai.ui.UIMessagePart
+import me.lucid.domchat.data.datastore.SettingsStore
+import me.lucid.domchat.data.datastore.getActivePersona
+import me.lucid.domchat.data.datastore.getActiveRegexRules
 import me.lucid.domchat.data.model.AssistantAffectScope
+import me.lucid.domchat.data.model.PresetRegexRule
 import me.lucid.domchat.data.model.replaceRegexes
+import me.lucid.domchat.utils.RegexApplyStage
+import me.lucid.domchat.utils.SillyTavernRegexCodec
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 
 object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
     override suspend fun visualTransform(
@@ -13,7 +20,11 @@ object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
         messages: List<UIMessage>,
     ): List<UIMessage> {
         val assistant = ctx.assistant
-        if (assistant.regexes.isEmpty()) return messages // No regexes, return original messages
+        val displaySetting = runCatching { get<SettingsStore>().settingsFlow.value.displaySetting }.getOrNull()
+        val globalAndPresetRules = displaySetting?.getActiveRegexRules().orEmpty()
+        if (assistant.regexes.isEmpty() && globalAndPresetRules.isEmpty()) return messages
+        val userName = displaySetting?.getActivePersona()?.name.orEmpty()
+        val charName = assistant.effectiveChatName
         return messages.map { message ->
             val scope = when (message.role) {
                 MessageRole.ASSISTANT -> AssistantAffectScope.ASSISTANT
@@ -23,11 +34,39 @@ object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
                 parts = message.parts.map { part ->
                     when (part) {
                         is UIMessagePart.Text -> {
-                            part.copy(text = part.text.replaceRegexes(assistant, scope, visual = false))
+                            val afterAssistant = part.text.replaceRegexes(
+                                assistant = assistant,
+                                scope = scope,
+                                visual = false,
+                                userNickname = userName,
+                            )
+                            val finalText = SillyTavernRegexCodec.applyRegexRules(
+                                text = afterAssistant,
+                                rules = globalAndPresetRules,
+                                targetPlacement = PresetRegexRule.PLACEMENT_AI_OUTPUT,
+                                stage = RegexApplyStage.PERSIST,
+                                charName = charName,
+                                userName = userName,
+                            )
+                            part.copy(text = finalText)
                         }
 
                         is UIMessagePart.Reasoning -> {
-                            part.copy(reasoning = part.reasoning.replaceRegexes(assistant, scope, visual = false))
+                            val afterAssistant = part.reasoning.replaceRegexes(
+                                assistant = assistant,
+                                scope = scope,
+                                visual = false,
+                                userNickname = userName,
+                            )
+                            val finalReasoning = SillyTavernRegexCodec.applyRegexRules(
+                                text = afterAssistant,
+                                rules = globalAndPresetRules,
+                                targetPlacement = PresetRegexRule.PLACEMENT_REASONING,
+                                stage = RegexApplyStage.PERSIST,
+                                charName = charName,
+                                userName = userName,
+                            )
+                            part.copy(reasoning = finalReasoning)
                         }
 
                         else -> part

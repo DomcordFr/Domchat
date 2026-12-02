@@ -299,18 +299,17 @@ fun SherpaModelSettingsSheet(
                 singleLine = true,
                 colors = appFieldColors(),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("CPU threads: ${config.numThreads}", style = MaterialTheme.typography.titleSmall)
-                DomChatSlider(
-                    value = config.numThreads.toFloat(),
-                    onValueChange = {
-                        config = config.copy(numThreads = it.roundToInt().coerceIn(1, 8))
-                        onConfigChange(config)
-                    },
-                    valueRange = 1f..8f,
-                    steps = 6,
-                )
-            }
+            DomChatSlider(
+                value = config.numThreads.toFloat(),
+                onValueChange = {
+                    config = config.copy(numThreads = it.roundToInt().coerceIn(1, 8))
+                    onConfigChange(config)
+                },
+                valueRange = 1f..8f,
+                steps = 6,
+                label = "CPU Threads",
+                valueText = "${config.numThreads}",
+            )
             if (model.family == SherpaModelFamily.SENSE_VOICE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

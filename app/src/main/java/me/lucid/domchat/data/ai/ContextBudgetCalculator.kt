@@ -17,6 +17,8 @@ import me.lucid.ai.ui.UIMessagePart
 import me.lucid.domchat.data.ai.prompts.DEFAULT_LEARNING_MODE_PROMPT
 import me.lucid.domchat.data.ai.tools.toDefinitionPreviews
 import me.lucid.domchat.data.datastore.Settings
+import me.lucid.domchat.data.datastore.getActiveChatPreset
+import me.lucid.domchat.data.datastore.getActivePersona
 import me.lucid.domchat.data.model.Assistant
 import me.lucid.domchat.data.model.AssistantMemory
 import me.lucid.domchat.data.model.Conversation
@@ -26,6 +28,32 @@ import me.lucid.domchat.data.model.ModeAttachmentType
 import me.lucid.domchat.service.ChatPersistenceMode
 
 object ContextBudgetCalculator {
+    fun applyConfiguredLimit(
+        model: Model,
+        conversation: Conversation,
+        settings: Settings,
+    ): Model {
+        val configuredBudget = conversation.perChatContextBudget ?: settings.displaySetting.contextBudgetConfig
+        val budgetLimit = configuredBudget.maxContextTokens.takeIf { it > 0 }
+        val presetLimit = settings.displaySetting
+            .getActiveChatPreset(conversation.activeChatPresetId)
+            ?.samplers
+            ?.maxContextTokens
+            ?.takeIf { it > 0 }
+        val configuredLimit = listOfNotNull(budgetLimit, presetLimit).minOrNull() ?: return model
+        val modelCap = model.contextCapacityTokens
+        val effectiveLimit = if (modelCap != null && modelCap > 0) {
+            minOf(modelCap, configuredLimit)
+        } else {
+            configuredLimit
+        }
+        return if (effectiveLimit != model.contextCapacityTokens) {
+            model.copy(customContextLimitTokens = effectiveLimit)
+        } else {
+            model
+        }
+    }
+
     fun calculate(
         model: Model?,
         conversation: Conversation,
@@ -37,15 +65,20 @@ object ContextBudgetCalculator {
         requestUsage: ContextUsageBreakdown?,
         isGenerating: Boolean = false,
     ): ContextUsageBreakdown? {
-        val activeModel = model?.takeIf { (it.contextCapacityTokens ?: 0) > 0 } ?: return null
+        val rawModel = model?.takeIf { (it.contextCapacityTokens ?: 0) > 0 } ?: return null
+        val activeModel = applyConfiguredLimit(rawModel, conversation, settings)
+        val expectedCapacity = activeModel.contextCapacityTokens
+        val validRequestUsage = requestUsage?.takeIf { usage ->
+            expectedCapacity == null || usage.totalTokens == expectedCapacity
+        }
         val hasPendingInput = pendingParts.any { part ->
             part !is UIMessagePart.Text || part.text.isNotBlank()
         }
 
         // During active generation streaming, avoid recomputing 200k+ token breakdowns on the UI thread.
         // requestUsage contains the exact context breakdown computed at request start.
-        if (isGenerating && !hasPendingInput && requestUsage != null) {
-            return requestUsage
+        if (isGenerating && !hasPendingInput && validRequestUsage != null) {
+            return validRequestUsage
         }
 
         val smartActive = assistant.smartContextManagement && (activeModel.contextCapacityTokens ?: 0) > 0
@@ -75,7 +108,7 @@ object ContextBudgetCalculator {
         }.hashCode()
 
         val sourceKey = contextUsageSourceKey(conversation, assistant, activeModel, settings, memoryRevision)
-        val matchingRequestUsage = requestUsage?.takeIf { usage -> usage.sourceKey == sourceKey }
+        val matchingRequestUsage = validRequestUsage?.takeIf { usage -> usage.sourceKey == sourceKey }
         if (!hasPendingInput && matchingRequestUsage != null) return matchingRequestUsage
 
         val observedMemoryTokenTotals = rawMessages.asReversed().mapNotNull { message ->
@@ -104,21 +137,34 @@ object ContextBudgetCalculator {
                 .map { skill -> skill.id }
                 .toSet(),
         )
-        val activeLorebookIds = conversation.enabledLorebookIds ?: assistant.enabledLorebookIds
+        val personaLorebookIds = settings.displaySetting
+            .getActivePersona()
+            .enabledLorebookIds
+            .mapNotNull { rawId -> runCatching { kotlin.uuid.Uuid.parse(rawId) }.getOrNull() }
+            .toSet()
+        val activeLorebookIds = (conversation.enabledLorebookIds ?: assistant.enabledLorebookIds) + personaLorebookIds
         val activeLoreEntries = settings.lorebooks
             .filter { lorebook -> lorebook.enabled && lorebook.id in activeLorebookIds }
             .flatMap { lorebook -> lorebook.entries.filter { it.enabled } }
 
         val recentText = rawMessages.takeLast(10).joinToString(" ") { message -> message.toText() }
         val deterministicLoreEntries = activeLoreEntries.filter { entry ->
+            if (entry.delay > 0 && rawMessages.size < entry.delay) return@filter false
             when (entry.activationType) {
                 LorebookActivationType.ALWAYS -> true
                 LorebookActivationType.RAG -> false
-                LorebookActivationType.KEYWORDS -> entry.keywords.any { keyword ->
+                LorebookActivationType.KEYWORDS -> entry.keywords.any { rawKw ->
+                    val keyword = rawKw.trim()
+                    if (keyword.isEmpty()) return@any false
                     if (entry.useRegex) {
                         runCatching {
                             val options = if (entry.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
                             Regex(keyword, options).containsMatchIn(recentText)
+                        }.getOrDefault(false)
+                    } else if (entry.matchWholeWords) {
+                        runCatching {
+                            val options = if (entry.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                            Regex("\\b${Regex.escape(keyword)}\\b", options).containsMatchIn(recentText)
                         }.getOrDefault(false)
                     } else if (entry.caseSensitive) {
                         recentText.contains(keyword)
@@ -258,8 +304,15 @@ object ContextBudgetCalculator {
         val toolDefinitionText = toolAccounting.first
         val toolDefinitionTokens = matchingRequestUsage?.toolDefinitionTokens ?: toolAccounting.second
 
+        val activeChatPreset = settings.displaySetting.getActiveChatPreset(conversation.activeChatPresetId)
         val systemPromptText = buildString {
             append(assistant.systemPrompt)
+            activeChatPreset?.prompts
+                ?.filter { it.enabled && !it.marker && it.content.isNotBlank() }
+                ?.forEach { block ->
+                    appendLine()
+                    append(block.content)
+                }
             if (assistant.learningMode) {
                 appendLine()
                 append(settings.learningModePrompt.ifEmpty { DEFAULT_LEARNING_MODE_PROMPT })

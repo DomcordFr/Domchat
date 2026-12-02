@@ -26,11 +26,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clipToBounds
 import me.lucid.domchat.ui.components.ui.HapticSwitch
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.derivedStateOf
 import me.lucid.domchat.ui.modifier.fadeEdges
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,6 +118,7 @@ import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 import me.lucid.domchat.ui.hooks.rememberAmoledDarkMode
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.motion.specularSweepOnTrigger
 import me.lucid.domchat.ui.theme.appFieldColors
 import me.lucid.domchat.ui.theme.LocalDarkMode
 import me.lucid.domchat.ui.theme.AppShapes
@@ -208,7 +212,6 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun openEdit(persona: UserPersona) {
-        haptics.perform(HapticPattern.Pop)
         editingTargetId = persona.id
         formName = persona.name
         formPronouns = persona.pronouns
@@ -220,7 +223,6 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun savePersona() {
-        haptics.perform(HapticPattern.Pop)
         val nameToSave = formName.trim().ifBlank { "User" }
         scope.launch {
             settingsStore.update { cur ->
@@ -262,7 +264,6 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun setActive(id: String) {
-        haptics.perform(HapticPattern.Pop)
         scope.launch {
             settingsStore.update { cur ->
                 cur.copy(displaySetting = cur.displaySetting.withActivePersona(id))
@@ -271,7 +272,6 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun deletePersona(id: String) {
-        haptics.perform(HapticPattern.Pop)
         scope.launch {
             settingsStore.update { cur ->
                 val remaining = cur.displaySetting.personas.filterNot { it.id == id }
@@ -331,6 +331,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
             modifier = Modifier
                 .fillMaxSize()
                 .consumeWindowInsets(innerPadding)
+                .settingsEdgeBlur(listState = personaListState, topInsetDp = innerPadding.calculateTopPadding())
                 .fadeEdges(topProgress = personaTopFadeProgress, fadeHeight = 44f),
             contentPadding = innerPadding + PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -381,9 +382,16 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                     border = BorderStroke(borderWidth, borderBrush),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
                         .clip(cardShape)
+                        .specularSweepOnTrigger(
+                            triggerKey = if (isActive) persona.id else null,
+                            peakAlpha = 0.16f,
+                            durationMs = 1050,
+                        )
                         .clickable {
                             if (!isActive) {
+                                haptics.perform(HapticPattern.Pop)
                                 setActive(persona.id)
                             }
                         }
@@ -393,41 +401,51 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val avatarHaloWidth by animateDpAsState(
+                                targetValue = if (isActive) 1.5.dp else 0.5.dp,
+                                animationSpec = tween(220),
+                                label = "persona_avatar_halo",
+                            )
                             UIAvatar(
                                 name = persona.name,
                                 value = persona.avatar,
                                 modifier = Modifier
                                     .size(52.dp)
                                     .clip(CircleShape)
-                                    .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, CircleShape)
+                                    .border(
+                                        avatarHaloWidth,
+                                        if (isActive) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+                                        CircleShape,
+                                    )
                             )
 
                             Spacer(modifier = Modifier.width(14.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
+                                    modifier = Modifier.heightIn(min = 24.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
                                         text = persona.name,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
 
                                     if (persona.pronouns.isNotBlank()) {
-                                        Surface(
-                                            color = Color(0xFF000000),
-                                            shape = AppShapes.SettingBadge,
-                                            border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
-                                        ) {
-                                            Text(
-                                                text = persona.pronouns,
-                                                fontSize = 11.sp,
-                                                color = Color.White.copy(alpha = 0.75f),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = persona.pronouns,
+                                            fontWeight = FontWeight.Normal,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 14.sp,
+                                            color = Color.White.copy(alpha = 0.50f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
 
                                     AnimatedVisibility(
@@ -438,7 +456,8 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                         Surface(
                                             color = Color(0xFF000000),
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
+                                            border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),
+                                            modifier = Modifier.padding(start = 8.dp),
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -454,6 +473,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                                 Text(
                                                     text = "ACTIVE",
                                                     fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color.White
                                                 )
@@ -478,7 +498,9 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 36.dp),
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -506,7 +528,10 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                             if (personas.size > 1) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 IconButton(
-                                    onClick = { personaToDelete = persona },
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        personaToDelete = persona
+                                    },
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
@@ -541,7 +566,10 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
         }
 
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showEditor = false },
+            onDismissRequest = {
+                haptics.perform(HapticPattern.Pop)
+                showEditor = false
+            },
             properties = DialogProperties(usePlatformDefaultWidth = false),
             modifier = Modifier
                 .widthIn(max = 360.dp)
@@ -581,6 +609,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                             ) {
                                 IconButton(
                                     onClick = {
+                                        haptics.perform(HapticPattern.Pop)
                                         formLorebookIds = pickerSelectedIds
                                         editorStep = EditorStep.Persona
                                     },
@@ -608,6 +637,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(440.dp)
+                        .clipToBounds()
                 ) {
                     AnimatedContent(
                         targetState = editorStep,
@@ -622,14 +652,27 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                         },
                         label = "persona_body_step_anim"
                     ) { step ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            when (step) {
+                        when (step) {
                         EditorStep.Persona -> {
+                            val personaEditScrollState = rememberScrollState()
+                            val personaEditCanScrollUp by remember { derivedStateOf { personaEditScrollState.value > 0 } }
+                            val personaEditCanScrollDown by remember { derivedStateOf { personaEditScrollState.value < personaEditScrollState.maxValue } }
+                            val personaEditTopFade by animateFloatAsState(if (personaEditCanScrollUp) 1f else 0f, tween(180), label = "persona_edit_top_fade")
+                            val personaEditBottomFade by animateFloatAsState(if (personaEditCanScrollDown) 1f else 0f, tween(180), label = "persona_edit_bot_fade")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight()
+                                    .fadeEdges(
+                                        topProgress = { personaEditTopFade },
+                                        bottomProgress = { personaEditBottomFade },
+                                        fadeHeight = 72f,
+                                        edgeColor = Color(0xFF000000),
+                                    )
+                                    .verticalScroll(personaEditScrollState)
+                                    .padding(top = 6.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
                             // Built-in Avatar Picker with Square Crop
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -669,6 +712,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                 onValueChange = { formName = it },
                                 label = { Text("Name (e.g. Detective, Anon)") },
                                 singleLine = true,
+                                keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = inputShape,
                                 colors = appFieldColors(),
@@ -690,6 +734,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                 label = { Text("Lore / Background (Injected for {{user}})") },
                                 minLines = 3,
                                 maxLines = 6,
+                                keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = inputShape,
                                 colors = appFieldColors(),
@@ -733,9 +778,16 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                     )
                                 }
                             }
+                            }
                         }
 
                         EditorStep.LorebookPicker -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
                             val allLorebooks = settings.lorebooks
                             val filteredLorebooks = remember(allLorebooks, pickerQuery) {
                                 if (pickerQuery.isBlank()) allLorebooks
@@ -824,15 +876,16 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
-        }
-    },
+        },
             confirmButton = {
                 Button(
                     onClick = {
+                        haptics.perform(HapticPattern.Pop)
                         when (editorStep) {
                             EditorStep.Persona -> savePersona()
                             EditorStep.LorebookPicker -> {
@@ -854,6 +907,7 @@ fun SettingPersonaPage(vm: SettingVM = koinViewModel()) {
             dismissButton = {
                 Button(
                     onClick = {
+                        haptics.perform(HapticPattern.Pop)
                         when (editorStep) {
                             EditorStep.Persona -> showEditor = false
                             EditorStep.LorebookPicker -> editorStep = EditorStep.Persona

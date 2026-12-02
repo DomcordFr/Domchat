@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,7 +60,7 @@ fun DomChatSettingsGroup(
             modifier = Modifier
                 .padding(horizontal = horizontalPadding)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(16.dp),
             color = Color(0xFF000000),
             border = androidx.compose.foundation.BorderStroke(
                 0.5.dp,
@@ -97,8 +100,13 @@ fun DomChatSettingGroupItem(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "settings_group_item_scale",
+    )
+    val spotlightAlpha by animateFloatAsState(
+        targetValue = if (isPressed) 0.11f else 0f,
+        animationSpec = tween(durationMillis = if (isPressed) 110 else 240),
+        label = "settings_group_item_spotlight",
     )
 
     Surface(
@@ -109,17 +117,28 @@ fun DomChatSettingGroupItem(
             }
         },
         enabled = onClick != null,
-        color = if (isPressed) {
-            Color.White.copy(alpha = 0.06f)
-        } else {
-            Color.Transparent
-        },
+        color = Color.Transparent,
         interactionSource = interactionSource,
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+            }
+            .drawBehind {
+                if (spotlightAlpha > 0.002f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = spotlightAlpha),
+                                Color.White.copy(alpha = spotlightAlpha * 0.35f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                            radius = (size.width * 0.65f).coerceAtLeast(1f),
+                        )
+                    )
+                }
             },
     ) {
         Row(

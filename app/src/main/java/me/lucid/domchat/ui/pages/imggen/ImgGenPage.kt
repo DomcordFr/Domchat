@@ -662,6 +662,7 @@ private fun FloatingInputBar(
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 1,
                             maxLines = 4,
+                            keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                             colors = TextFieldDefaults.colors(
                                 unfocusedIndicatorColor = Color.Transparent,
                                 focusedIndicatorColor = Color.Transparent,

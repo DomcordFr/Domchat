@@ -113,9 +113,15 @@ fun ChatInfoBottomSheet(
 
     val totalConversationTokens = estimatedInputTokens + estimatedOutputTokens
 
-    // Context capacity - defaults to 128k as requested by user if model has no explicit limit
-    val contextCapacity = remember(model) {
-        model?.contextWindowTokens ?: 128_000
+    // Context capacity respects configured context budget and preset limits before falling back to model window / 128k
+    val contextCapacity = remember(model, conversation.perChatContextBudget, conversation.activeChatPresetId, settings.displaySetting.contextBudgetConfig, settings.displaySetting.activeChatPresetId, settings.displaySetting.chatPresets) {
+        val effectiveModel = model?.let {
+            me.lucid.domchat.data.ai.ContextBudgetCalculator.applyConfiguredLimit(it, conversation, settings)
+        }
+        effectiveModel?.customContextLimitTokens?.takeIf { it > 0 }
+            ?: effectiveModel?.contextWindowTokens?.takeIf { it > 0 }
+            ?: (conversation.perChatContextBudget ?: settings.displaySetting.contextBudgetConfig).maxContextTokens.takeIf { it > 0 }
+            ?: 128_000
     }
 
     val contextUsageRatio = (totalConversationTokens.toFloat() / contextCapacity.toFloat()).coerceIn(0f, 1f)

@@ -44,6 +44,8 @@ import me.lucid.domchat.data.model.Assistant
 import me.lucid.domchat.ui.components.ui.DomChatGlassPillButton
 import me.lucid.domchat.ui.components.ui.ToastType
 import me.lucid.domchat.ui.context.LocalToaster
+import me.lucid.domchat.ui.hooks.HapticPattern
+import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 import me.lucid.domchat.ui.theme.AppShapes
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import me.lucid.domchat.utils.AssistantExportImport
@@ -56,6 +58,7 @@ fun CharacterExportDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
+    val haptics = rememberPremiumHaptics()
     var pendingExportBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingExportJson by remember { mutableStateOf("") }
 
@@ -124,6 +127,7 @@ fun CharacterExportDialog(
                 // Option 1: Character Card PNG
                 Surface(
                     onClick = {
+                        haptics.perform(HapticPattern.Pop)
                         scope.launch {
                             val bytes = withContext(Dispatchers.IO) {
                                 AssistantExportImport.exportToCharacterCardPng(assistant, context)
@@ -197,6 +201,7 @@ fun CharacterExportDialog(
                 // Option 2: Character Card V2 JSON
                 Surface(
                     onClick = {
+                        haptics.perform(HapticPattern.Pop)
                         scope.launch {
                             val jsonStr = withContext(Dispatchers.IO) {
                                 AssistantExportImport.exportToCharacterCardV2(assistant, context)
@@ -267,7 +272,10 @@ fun CharacterExportDialog(
         confirmButton = {},
         dismissButton = {
             Surface(
-                onClick = onDismissRequest,
+                onClick = {
+                    haptics.perform(HapticPattern.Tick)
+                    onDismissRequest()
+                },
                 shape = RoundedCornerShape(14.dp),
                 color = Color(0xFF000000),
                 border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle),

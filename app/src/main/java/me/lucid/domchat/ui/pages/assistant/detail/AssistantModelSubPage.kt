@@ -3,8 +3,10 @@ package me.lucid.domchat.ui.pages.assistant.detail
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -206,14 +208,18 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val tempVal = assistant.temperature ?: 1.0f
                         DomChatSlider(
-                            value = assistant.temperature ?: 1.0f,
+                            value = tempVal,
                             onValueChange = { onUpdate(assistant.copy(temperature = it.toFixed(2).toFloatOrNull() ?: 1.0f)) },
                             valueRange = 0f..2f,
                             steps = 39,
                             stickyPoints = listOf(0.0f, 0.7f, 1.0f, 1.2f, 1.5f, 2.0f),
+                            label = "Temperature",
+                            valueText = tempVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -263,12 +269,15 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val topPVal = assistant.topP ?: 0.9f
                         DomChatSlider(
-                            value = assistant.topP ?: 0.9f,
+                            value = topPVal,
                             onValueChange = { onUpdate(assistant.copy(topP = it.toFixed(2).toFloatOrNull() ?: 0.9f)) },
                             valueRange = 0f..1f,
                             steps = 19,
                             stickyPoints = listOf(0.0f, 0.7f, 0.9f, 0.95f, 1.0f),
+                            label = "Top-P",
+                            valueText = topPVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -300,8 +309,9 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val topKVal = assistant.topK ?: 40
                         DomChatSlider(
-                            value = (assistant.topK ?: 40).toFloat(),
+                            value = topKVal.toFloat(),
                             onValueChange = {
                                 val intVal = it.toInt().coerceAtLeast(1)
                                 onUpdate(assistant.copy(topK = intVal))
@@ -309,6 +319,8 @@ fun AssistantModelSubPage(
                             valueRange = 1f..100f,
                             steps = 99,
                             stickyPoints = listOf(20f, 40f, 50f, 80f, 100f),
+                            label = "Top-K",
+                            valueText = "$topKVal",
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -340,12 +352,15 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val minPVal = assistant.minP ?: 0.05f
                         DomChatSlider(
-                            value = assistant.minP ?: 0.05f,
+                            value = minPVal,
                             onValueChange = { onUpdate(assistant.copy(minP = it.toFixed(2).toFloatOrNull() ?: 0.05f)) },
                             valueRange = 0f..1f,
                             steps = 39,
                             stickyPoints = listOf(0.0f, 0.05f, 0.10f, 0.20f, 1.0f),
+                            label = "Min-P",
+                            valueText = minPVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -377,12 +392,15 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val repVal = assistant.repetitionPenalty ?: 1.1f
                         DomChatSlider(
-                            value = assistant.repetitionPenalty ?: 1.1f,
+                            value = repVal,
                             onValueChange = { onUpdate(assistant.copy(repetitionPenalty = it.toFixed(2).toFloatOrNull() ?: 1.1f)) },
                             valueRange = 1.0f..2.0f,
                             steps = 19,
                             stickyPoints = listOf(1.0f, 1.05f, 1.10f, 1.15f, 1.20f, 1.50f, 2.0f),
+                            label = "Repetition Penalty",
+                            valueText = repVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -414,12 +432,15 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val freqVal = assistant.frequencyPenalty ?: 0.5f
                         DomChatSlider(
-                            value = assistant.frequencyPenalty ?: 0.5f,
+                            value = freqVal,
                             onValueChange = { onUpdate(assistant.copy(frequencyPenalty = it.toFixed(2).toFloatOrNull() ?: 0.5f)) },
                             valueRange = -2.0f..2.0f,
                             steps = 39,
                             stickyPoints = listOf(-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f),
+                            label = "Frequency Penalty",
+                            valueText = freqVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -451,12 +472,15 @@ fun AssistantModelSubPage(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val presVal = assistant.presencePenalty ?: 0.5f
                         DomChatSlider(
-                            value = assistant.presencePenalty ?: 0.5f,
+                            value = presVal,
                             onValueChange = { onUpdate(assistant.copy(presencePenalty = it.toFixed(2).toFloatOrNull() ?: 0.5f)) },
                             valueRange = -2.0f..2.0f,
                             steps = 39,
                             stickyPoints = listOf(-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f),
+                            label = "Presence Penalty",
+                            valueText = presVal.toFixed(2),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

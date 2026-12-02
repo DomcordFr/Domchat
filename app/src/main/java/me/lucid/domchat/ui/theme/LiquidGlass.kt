@@ -127,16 +127,18 @@ fun liquidGlassBorderBrush(): Brush {
     val display = LocalDisplaySetting.current
     // Specular rim catch and depth scale jointly drive rim brightness.
     val specular = display.glassSpecularIntensity.coerceIn(0f, 1f)
-    val depth = display.glassDepthScale.coerceIn(0f, 2.5f)
+    val depth = display.glassDepthScale.coerceIn(0f, 3.0f)
     val intensity = (specular * depth).coerceIn(0f, 1f)
-    return Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = 0.40f * intensity),
-            Color.White.copy(alpha = 0.12f * intensity),
-            Color.White.copy(alpha = 0.03f * intensity),
-            Color.Transparent
+    return remember(intensity) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.40f * intensity),
+                Color.White.copy(alpha = 0.12f * intensity),
+                Color.White.copy(alpha = 0.03f * intensity),
+                Color.Transparent
+            )
         )
-    )
+    }
 }
 
 /**
@@ -380,7 +382,7 @@ fun Modifier.liquidGlassBubbleSurface(
 
     // Bubble-specific settings
     val blurRadius = display.chatBubbleBlur.coerceIn(0f, 100f).dp
-    val depthScale = display.bubbleDepthScale.coerceIn(0f, 2.5f)
+    val depthScale = display.bubbleDepthScale.coerceIn(0f, 3.0f)
     val refractionHeight = (depthScale * 8f).dp
     val refractionAmount = (depthScale * 12f).dp
     val specularIntensity = display.bubbleSpecularIntensity.coerceIn(0f, 1f)

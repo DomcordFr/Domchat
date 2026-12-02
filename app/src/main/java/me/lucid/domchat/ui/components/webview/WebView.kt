@@ -89,6 +89,7 @@ internal class MyWebViewClient(private val state: WebViewState) : WebViewClient(
 fun WebView(
     state: WebViewState,
     modifier: Modifier = Modifier,
+    showLoadingIndicator: Boolean = true,
     onCreated: (WebView) -> Unit = {},
     onUpdated: (WebView) -> Unit = {},
 ) {
@@ -137,16 +138,10 @@ fun WebView(
             },
             update = { webView ->
                 state.webView = webView
-                state.interfaces.forEach { (name, obj) ->
-                    webView.addJavascriptInterface(obj, name)
-                }
-                Log.d(TAG, "AndroidView: Updating WebView")
-                // Ensure clients are updated if state changes (though unlikely here)
-                // webView.webChromeClient = webChromeClient
-                // webView.webViewClient = webViewClient
-
                 // Update settings that might change
-                webView.settings.javaScriptEnabled = state.javaScriptEnabled
+                if (webView.settings.javaScriptEnabled != state.javaScriptEnabled) {
+                    webView.settings.javaScriptEnabled = state.javaScriptEnabled
+                }
 
                 when (val content = state.content) {
                     is WebContent.Url -> {
@@ -197,7 +192,7 @@ fun WebView(
         )
 
         // Loading Progress Indicator
-        if (state.isLoading) {
+        if (showLoadingIndicator && state.isLoading) {
             LinearProgressIndicator(
                 progress = { state.loadingProgress },
                 modifier = Modifier.fillMaxWidth()

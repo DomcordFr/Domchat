@@ -456,6 +456,7 @@ fun AssistantPromptSubPage(
                             minHeightInLines = 5,
                             maxHeightInLines = 10,
                         ),
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         textStyle = MaterialTheme.typography.bodySmall,
                         shape = me.lucid.domchat.ui.theme.AppShapes.InputField,
                     )
@@ -649,6 +650,7 @@ private fun FullScreenSystemPromptEditor(
                         placeholder = {
                             Text(stringResource(R.string.assistant_page_system_prompt))
                         },
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = FontFamily.Monospace,
                             lineHeight = 20.sp

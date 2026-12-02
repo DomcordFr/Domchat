@@ -61,6 +61,12 @@ class PremiumHaptics(
     private val vibrator: Vibrator?,
     private val enabled: Boolean
 ) {
+    companion object {
+        @Volatile
+        private var lastPerformElapsedMs: Long = 0L
+        private const val GLOBAL_DEBOUNCE_MS = 65L
+    }
+
     private fun safeVibrate(effect: () -> Unit, fallback: HapticFeedbackType) {
         if (!enabled) return
         try {
@@ -81,6 +87,9 @@ class PremiumHaptics(
     
     fun perform(pattern: HapticPattern) {
         if (!enabled) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastPerformElapsedMs < GLOBAL_DEBOUNCE_MS) return
+        lastPerformElapsedMs = now
         
         when (pattern) {
             HapticPattern.Tick -> {

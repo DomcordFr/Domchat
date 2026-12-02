@@ -80,6 +80,7 @@ import me.lucid.domchat.R
 import me.lucid.domchat.service.WebServerService
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.ui.AutoSaveIndicator
 import me.lucid.domchat.ui.components.ui.HapticSwitch
 import me.lucid.domchat.ui.components.ui.DebouncedTextField
@@ -264,8 +265,12 @@ fun SettingWebPage(
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { innerPadding ->
+        val webListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = webListState,
+            modifier = Modifier
+                .fillMaxSize()
+                .settingsEdgeBlur(listState = webListState, topInsetDp = innerPadding.calculateTopPadding()),
             contentPadding = innerPadding + PaddingValues(top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {

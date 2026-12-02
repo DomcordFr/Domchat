@@ -90,6 +90,7 @@ import me.lucid.domchat.data.datastore.DEFAULT_SYSTEM_TTS_VOICE_ID
 import me.lucid.domchat.Screen
 import me.lucid.domchat.ui.components.nav.BackButton
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import me.lucid.domchat.ui.components.ui.AutoAIIconWithUrl
 import me.lucid.domchat.ui.components.ui.Tag
 import me.lucid.domchat.ui.components.ui.TagType
@@ -241,6 +242,7 @@ fun SettingTTSPage(vm: SettingVM = koinViewModel()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .settingsEdgeBlur(listState = lazyListState, topInsetDp = innerPadding.calculateTopPadding())
                     .imePadding(),
                 contentPadding = innerPadding + PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -607,6 +609,7 @@ internal fun TtsProvidersContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .settingsEdgeBlur(listState = lazyListState, topInsetDp = contentPadding.calculateTopPadding())
                 .imePadding(),
             contentPadding = contentPadding + PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -746,19 +749,10 @@ internal fun TtsProvidersContent(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF000000)
-                        )
-                    )
-                )
+        me.lucid.domchat.ui.motion.SettingsOpticalFadeEdge(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            height = 104.dp,
+            fromTop = false,
         )
     }
 
@@ -1370,7 +1364,7 @@ internal fun AddTTSProviderSheet(
                     modifier = Modifier
                         .weight(1f)
                         .clipToBounds()
-                        .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown)
+                        .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 48f, edgeColor = Color(0xFF000000))
                         .nestedScroll(nestedScrollConnection),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)

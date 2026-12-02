@@ -12,7 +12,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.lucid.tts.model.PlaybackState
 import me.lucid.domchat.data.datastore.SettingsStore
@@ -37,7 +40,15 @@ private const val TAG = "TTS"
 fun rememberCustomTtsState(): CustomTtsState {
     val context = LocalContext.current
     val settingsStore = koinInject<SettingsStore>()
-    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val initialProvider = remember(settingsStore) {
+        settingsStore.settingsFlow.value.getEffectiveTTSProvider()
+    }
+    val providerFlow = remember(settingsStore) {
+        settingsStore.settingsFlow
+            .map { it.getEffectiveTTSProvider() }
+            .distinctUntilChanged()
+    }
+    val effectiveProvider by providerFlow.collectAsStateWithLifecycle(initialValue = initialProvider)
 
     // Remember the CustomTtsState instance across recompositions
     val ttsState = remember {
@@ -47,9 +58,9 @@ fun rememberCustomTtsState(): CustomTtsState {
         )
     }
 
-    // Update the provider when settings change
-    DisposableEffect(settings.selectedTTSVoiceId, settings.selectedTTSProviderId, settings.ttsProviders) {
-        ttsState.updateProvider(settings.getEffectiveTTSProvider())
+    // Update the provider when settings change (deferred without initializing ExoPlayer/OkHttp on Frame 1)
+    DisposableEffect(effectiveProvider) {
+        ttsState.updateProvider(effectiveProvider)
         onDispose { }
     }
 
@@ -122,20 +133,40 @@ private class CustomTtsStateImpl(
 ) : CustomTtsState, KoinComponent {
 
     private val ttsManager by inject<TTSManager>()
-    private val controller by lazy { TtsController(ttsManager, AudioPlayer(context)) }
+    private var pendingProvider: TTSProviderSetting? = null
+    private val controllerLazy = lazy {
+        TtsController(ttsManager, AudioPlayer(context)).also { ctrl ->
+            ctrl.setProvider(pendingProvider)
+        }
+    }
+    private val controller: TtsController get() = controllerLazy.value
 
-    private val scope = CoroutineScope(Dispatchers.Main)
-    private var currentJob: Job? = null
+    private val idleAvailable = MutableStateFlow(false)
+    private val idleSpeaking = MutableStateFlow(false)
+    private val idleError = MutableStateFlow<String?>(null)
+    private val idleInt = MutableStateFlow(0)
+    private val idlePlayback = MutableStateFlow(PlaybackState())
+    private val filterRegexCache = android.util.LruCache<String, Regex>(32)
 
-    override val isAvailable: StateFlow<Boolean> get() = controller.isAvailable
-    override val isSpeaking: StateFlow<Boolean> get() = controller.isSpeaking
-    override val error: StateFlow<String?> get() = controller.error
-    override val currentChunk: StateFlow<Int> get() = controller.currentChunk
-    override val totalChunks: StateFlow<Int> get() = controller.totalChunks
-    override val playbackState: StateFlow<PlaybackState> get() = controller.playbackState
+    override val isAvailable: StateFlow<Boolean>
+        get() = if (controllerLazy.isInitialized()) controller.isAvailable else idleAvailable
+    override val isSpeaking: StateFlow<Boolean>
+        get() = if (controllerLazy.isInitialized()) controller.isSpeaking else idleSpeaking
+    override val error: StateFlow<String?>
+        get() = if (controllerLazy.isInitialized()) controller.error else idleError
+    override val currentChunk: StateFlow<Int>
+        get() = if (controllerLazy.isInitialized()) controller.currentChunk else idleInt
+    override val totalChunks: StateFlow<Int>
+        get() = if (controllerLazy.isInitialized()) controller.totalChunks else idleInt
+    override val playbackState: StateFlow<PlaybackState>
+        get() = if (controllerLazy.isInitialized()) controller.playbackState else idlePlayback
 
     fun updateProvider(provider: TTSProviderSetting?) {
-        controller.setProvider(provider)
+        pendingProvider = provider
+        idleAvailable.value = provider != null
+        if (controllerLazy.isInitialized()) {
+            controller.setProvider(provider)
+        }
     }
 
     override fun speak(text: String, flushCalled: Boolean, overrideSetting: TTSProviderSetting?) {
@@ -174,8 +205,10 @@ private class CustomTtsStateImpl(
             // Extract only matched content from ONLY_READ rules
             val extracted = StringBuilder()
             for (rule in onlyReadRules) {
-                val pattern = Regex.escape(rule.pattern)
-                val regex = Regex("$pattern(.+?)$pattern")
+                val cacheKey = "only:${rule.pattern}"
+                val regex = filterRegexCache.get(cacheKey) ?: Regex("${Regex.escape(rule.pattern)}(.+?)${Regex.escape(rule.pattern)}").also {
+                    filterRegexCache.put(cacheKey, it)
+                }
                 val matches = regex.findAll(result)
                 for (match in matches) {
                     if (extracted.isNotEmpty()) extracted.append(" ")
@@ -188,8 +221,10 @@ private class CustomTtsStateImpl(
         // Apply SKIP rules
         val skipRules = rules.filter { it.mode == me.lucid.domchat.data.datastore.TtsFilterMode.SKIP }
         for (rule in skipRules) {
-            val pattern = Regex.escape(rule.pattern)
-            val regex = Regex("$pattern.+?$pattern")
+            val cacheKey = "skip:${rule.pattern}"
+            val regex = filterRegexCache.get(cacheKey) ?: Regex("${Regex.escape(rule.pattern)}.+?${Regex.escape(rule.pattern)}").also {
+                filterRegexCache.put(cacheKey, it)
+            }
             result = result.replace(regex, "")
         }
         
@@ -197,33 +232,36 @@ private class CustomTtsStateImpl(
     }
 
     override fun stop() {
-        controller.stop()
+        if (controllerLazy.isInitialized()) controller.stop()
     }
 
     override fun pause() {
-        controller.pause()
-        Log.d("CustomTtsState", "TTS paused")
+        if (controllerLazy.isInitialized()) {
+            controller.pause()
+            Log.d("CustomTtsState", "TTS paused")
+        }
     }
 
     override fun resume() {
-        controller.resume()
-        Log.d("CustomTtsState", "TTS resumed")
+        if (controllerLazy.isInitialized()) {
+            controller.resume()
+            Log.d("CustomTtsState", "TTS resumed")
+        }
     }
 
     override fun skipNext() {
-        controller.skipNext()
+        if (controllerLazy.isInitialized()) controller.skipNext()
     }
 
     override fun fastForward(ms: Long) {
-        controller.fastForward(ms)
+        if (controllerLazy.isInitialized()) controller.fastForward(ms)
     }
 
     override fun setSpeed(speed: Float) {
-        controller.setSpeed(speed)
+        if (controllerLazy.isInitialized()) controller.setSpeed(speed)
     }
 
     override fun cleanup() {
-        controller.dispose()
-        currentJob = null
+        if (controllerLazy.isInitialized()) controller.dispose()
     }
 }

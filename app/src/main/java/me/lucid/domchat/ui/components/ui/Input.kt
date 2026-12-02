@@ -13,8 +13,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import me.lucid.domchat.ui.theme.AppShapes
+
+/** Shared keyboard configuration enabling sentence auto-capitalization for prose inputs. */
+val SentenceCapitalizationKeyboardOptions: KeyboardOptions = KeyboardOptions(
+    capitalization = KeyboardCapitalization.Sentences,
+)
 
 @Composable
 fun <T : Number> OutlinedNumberInput(

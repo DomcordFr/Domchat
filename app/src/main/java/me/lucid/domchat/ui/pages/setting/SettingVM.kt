@@ -43,7 +43,6 @@ class SettingVM(
 ) :
     ViewModel() {
     val settings: StateFlow<Settings> = settingsStore.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.Lazily, Settings(init = true, providers = emptyList()))
     val modelCatalogStatus: StateFlow<ModelCatalogStatus> = modelCatalogService.status
     val modelCatalogSnapshot: StateFlow<ModelCatalogSnapshot?> = modelCatalogService.snapshotFlow
 

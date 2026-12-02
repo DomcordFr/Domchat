@@ -1,8 +1,16 @@
 package me.lucid.domchat.ui.pages.menu
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,16 +30,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import me.lucid.domchat.ui.components.nav.OneUITopAppBar
+import me.lucid.domchat.ui.modifier.settingsEdgeBlur
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,21 +129,76 @@ private fun MenuStatsContent(
         is MenuUiState.Empty -> uiState.stats
     }
     val showEmptyActivity = uiState is MenuUiState.Empty
-    val revealStage = rememberStatsWidgetRevealStage(
-        isLoading = uiState is MenuUiState.Loading,
-        revealKey = uiState !is MenuUiState.Loading
+    val motionPolicy = LocalMotionPolicy.current
+    val statsListState = rememberLazyListState()
+
+    // Single synchronized full-width specular sweep shared by all Stats loading cards
+    val sweepTransition = rememberInfiniteTransition(label = "stats_glass_sweep")
+    val sweepProgressState = sweepTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "stats_glass_sweep_progress",
     )
 
+    val isLoaded = loadedStats != null
+    val revealStage = rememberStatsWidgetRevealStage(
+        isLoading = uiState is MenuUiState.Loading,
+        revealKey = isLoaded
+    )
+
+    // Smooth per-section entrance progress (never keyed on revealStage so in-flight springs aren't cancelled)
+    val sectionAnims = remember {
+        List(4) { Animatable(if (motionPolicy.reduceMotion) 1f else 0f) }
+    }
+    LaunchedEffect(isLoaded, motionPolicy.reduceMotion) {
+        if (motionPolicy.reduceMotion) {
+            sectionAnims.forEach { it.snapTo(1f) }
+            return@LaunchedEffect
+        }
+        if (!isLoaded) {
+            sectionAnims.forEach { it.snapTo(0f) }
+            return@LaunchedEffect
+        }
+        coroutineScope {
+            sectionAnims.forEachIndexed { idx, anim ->
+                launch {
+                    delay(220L + idx * 75L)
+                    anim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.84f,
+                            stiffness = 170f,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = statsListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .settingsEdgeBlur(
+                listState = statsListState,
+                topInsetDp = innerPadding.calculateTopPadding(),
+            ),
         contentPadding = innerPadding + PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             StatsWidgetCrossfade(
                 showContent = loadedStats != null && revealStage >= 0,
+                revealProgress = { sectionAnims[0].value },
                 loadingContent = {
-                    ChatHeatmapSkeletonCard(modifier = Modifier.fillMaxWidth())
+                    ChatHeatmapSkeletonCard(
+                        sweepProgress = { sweepProgressState.value },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 },
                 loadedContent = {
                     val stats = checkNotNull(loadedStats)
@@ -142,9 +214,11 @@ private fun MenuStatsContent(
         item {
             StatsWidgetCrossfade(
                 showContent = loadedStats != null && revealStage >= 1,
+                revealProgress = { sectionAnims[1].value },
                 loadingContent = {
                     StatsRow {
                         StatCardSkeleton(
+                            sweepProgress = { sweepProgressState.value },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .fillMaxHeight()
@@ -171,14 +245,17 @@ private fun MenuStatsContent(
         item {
             StatsWidgetCrossfade(
                 showContent = loadedStats != null && revealStage >= 2,
+                revealProgress = { sectionAnims[2].value },
                 loadingContent = {
                     StatsRow {
                         StatCardSkeleton(
+                            sweepProgress = { sweepProgressState.value },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
                         StatCardSkeleton(
+                            sweepProgress = { sweepProgressState.value },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -214,14 +291,17 @@ private fun MenuStatsContent(
         item {
             StatsWidgetCrossfade(
                 showContent = loadedStats != null && revealStage >= 3,
+                revealProgress = { sectionAnims[3].value },
                 loadingContent = {
                     StatsRow {
                         StatCardSkeleton(
+                            sweepProgress = { sweepProgressState.value },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
                         StatCardSkeleton(
+                            sweepProgress = { sweepProgressState.value },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -274,6 +354,7 @@ private fun StatsRow(content: @Composable RowScope.() -> Unit) {
 @Composable
 private fun StatsWidgetCrossfade(
     showContent: Boolean,
+    revealProgress: () -> Float,
     loadingContent: @Composable () -> Unit,
     loadedContent: @Composable () -> Unit
 ) {
@@ -282,12 +363,27 @@ private fun StatsWidgetCrossfade(
     Crossfade(
         targetState = showContent,
         animationSpec = tween(
-            durationMillis = if (motionPolicy.reduceMotion) 90 else 140
+            durationMillis = if (motionPolicy.reduceMotion) 120 else 320
         ),
         label = "stats-widget-crossfade"
     ) { isLoaded ->
         if (isLoaded) {
-            loadedContent()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        if (!motionPolicy.reduceMotion) {
+                            val p = revealProgress().coerceIn(0f, 1f)
+                            translationY = (1f - p) * 18.dp.toPx()
+                            val s = 0.975f + 0.025f * p
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.25f + 0.75f * p
+                        }
+                    }
+            ) {
+                loadedContent()
+            }
         } else {
             loadingContent()
         }
@@ -314,20 +410,59 @@ private fun rememberStatsWidgetRevealStage(
             return@LaunchedEffect
         }
 
+        // Brief graceful shimmer beat before cascading each stat card smoothly into place
+        delay(220)
         revealStage = 0
-        delay(36)
+        delay(75)
         revealStage = 1
-        delay(36)
+        delay(75)
         revealStage = 2
-        delay(36)
+        delay(75)
         revealStage = 3
     }
 
     return revealStage
 }
 
+/**
+ * Full-width edge-to-edge AMOLED specular light sweep that measures each card's real bounds
+ * so the shimmer always enters from off the left edge and clears past the right edge smoothly.
+ */
+private fun Modifier.statsSpecularSweep(
+    progress: () -> Float,
+    peakAlpha: Float = 0.11f,
+    edgeAlpha: Float = peakAlpha * 0.28f,
+    bandWidthFraction: Float = 0.34f,
+): Modifier = this.drawBehind {
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return@drawBehind
+    val p = progress().coerceIn(0f, 1f)
+    val bandHalf = maxOf(w * bandWidthFraction, 64f)
+    val dy = minOf(h * 0.32f, bandHalf * 0.42f)
+    val startCx = -bandHalf - (dy * dy) / (2f * bandHalf) - 4f
+    val endCx = w + bandHalf + (h * dy) / (2f * bandHalf) + 4f
+    val cx = startCx + p * (endCx - startCx)
+    drawRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = edgeAlpha),
+                Color.White.copy(alpha = peakAlpha),
+                Color.White.copy(alpha = edgeAlpha),
+                Color.Transparent,
+            ),
+            start = Offset(cx - bandHalf, 0f),
+            end = Offset(cx + bandHalf, dy),
+        )
+    )
+}
+
 @Composable
-private fun ChatHeatmapSkeletonCard(modifier: Modifier = Modifier) {
+private fun ChatHeatmapSkeletonCard(
+    sweepProgress: () -> Float,
+    modifier: Modifier = Modifier,
+) {
     val isDark = LocalDarkMode.current
     val containerColor = if (isDark) Color(0xFF000000) else Color.White
     val contentColor = if (isDark) Color(0xFFF2F2F7) else MaterialTheme.colorScheme.onSurface
@@ -335,19 +470,6 @@ private fun ChatHeatmapSkeletonCard(modifier: Modifier = Modifier) {
         0.5.dp,
         if (isDark) LiquidGlassTokens.SpecularBorderSubtle else LiquidGlassTokens.LightSpecularBorder,
     )
-    val today = LocalDate.now()
-    val windowStart = remember(today) { today.withDayOfMonth(1).minusMonths(11) }
-    val layout = remember(today, windowStart) {
-        buildHeatmapLayout(
-            heatmapData = emptyList(),
-            windowStart = windowStart,
-            windowEnd = today
-        )
-    }
-    val cellSize = 12.dp
-    val cellSpacing = 4.dp
-    val headerHeight = 16.dp
-    val monthSpacing = 12.dp
 
     Card(
         colors = CardDefaults.cardColors(
@@ -360,171 +482,73 @@ private fun ChatHeatmapSkeletonCard(modifier: Modifier = Modifier) {
     ) {
         Column(
             modifier = Modifier
-                .padding(16.dp)
                 .fillMaxWidth()
-                .heightIn(min = HeatmapCardMinHeight - 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .heightIn(min = HeatmapCardMinHeight)
+                .statsSpecularSweep(progress = sweepProgress, peakAlpha = 0.085f)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SkeletonBlock(
-                modifier = Modifier
-                    .width(92.dp)
-                    .height(20.dp),
-                color = contentColor
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                SkeletonBlock(
-                    modifier = Modifier
-                        .width(134.dp)
-                        .height(12.dp),
-                    color = contentColor.copy(alpha = 0.85f)
+                StatsGlassSkeletonPill(
+                    sweepProgress = sweepProgress,
+                    modifier = Modifier.width(108.dp).height(18.dp),
+                    cornerRadius = 7.dp,
                 )
-                SkeletonBlock(
-                    modifier = Modifier
-                        .width(78.dp)
-                        .height(10.dp),
-                    color = contentColor.copy(alpha = 0.7f)
+                StatsGlassSkeletonPill(
+                    sweepProgress = sweepProgress,
+                    modifier = Modifier.width(74.dp).height(12.dp),
+                    cornerRadius = 6.dp,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Lightweight single-Canvas heatmap dot grid with a synchronized traveling glass wave
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(top = headerHeight + cellSpacing),
-                    verticalArrangement = Arrangement.spacedBy(cellSpacing)
-                ) {
-                    listOf("Mon", "", "Wed", "", "Fri", "", "Sun").forEachIndexed { index, label ->
-                        Box(
-                            modifier = Modifier.height(cellSize),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (label.isBlank()) {
-                                SkeletonBlock(
-                                    modifier = Modifier
-                                        .width(12.dp)
-                                        .height(8.dp),
-                                    color = contentColor.copy(alpha = 0.5f + (index * 0.04f))
-                                )
-                            } else {
-                                SkeletonBlock(
-                                    modifier = Modifier
-                                        .width(22.dp)
-                                        .height(10.dp),
-                                    color = contentColor.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
-                    }
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(cellSpacing)
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(monthSpacing)) {
-                        layout.months.forEachIndexed { index, month ->
-                            Box(
-                                modifier = Modifier
-                                    .width(
-                                        heatmapWidthForWeeks(
-                                            weekCount = month.weekSpan,
-                                            cellSize = cellSize,
-                                            cellSpacing = cellSpacing
-                                        )
-                                    )
-                                    .height(headerHeight)
-                                    .padding(horizontal = 2.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                SkeletonBlock(
-                                    modifier = Modifier
-                                        .width(
-                                            when (index % 3) {
-                                                0 -> 24.dp
-                                                1 -> 28.dp
-                                                else -> 32.dp
-                                            }
-                                        )
-                                        .height(12.dp),
-                                    color = contentColor.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(monthSpacing)) {
-                        layout.months.forEach { month ->
-                            val monthWeeks = layout.weeks.subList(month.startWeekIndex, month.endWeekIndex + 1)
-                            Row(
-                                modifier = Modifier.width(
-                                    heatmapWidthForWeeks(
-                                        weekCount = month.weekSpan,
-                                        cellSize = cellSize,
-                                        cellSpacing = cellSpacing
-                                    )
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(cellSpacing)
-                            ) {
-                                monthWeeks.forEach { week ->
-                                    Column(
-                                        modifier = Modifier.width(cellSize),
-                                        verticalArrangement = Arrangement.spacedBy(cellSpacing)
-                                    ) {
-                                        week.cells.forEach { cell ->
-                                            val isMonthCell = cell.isInWindow && cell.month == month.month
-                                            if (!isMonthCell) {
-                                                Spacer(modifier = Modifier.size(cellSize))
-                                            } else {
-                                                val placeholderAlpha = when ((cell.weekIndex + cell.dayIndex) % 5) {
-                                                    0 -> 0.58f
-                                                    1 -> 0.7f
-                                                    2 -> 0.5f
-                                                    3 -> 0.82f
-                                                    else -> 0.64f
-                                                }
-                                                SkeletonBlock(
-                                                    modifier = Modifier
-                                                        .size(cellSize)
-                                                        .clip(RoundedCornerShape(3.dp)),
-                                                    color = contentColor.copy(alpha = placeholderAlpha)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                val cellPx = 11.dp.toPx()
+                val gapPx = 4.5.dp.toPx()
+                val step = cellPx + gapPx
+                val cols = ((size.width + gapPx) / step).toInt().coerceAtLeast(1)
+                val rows = 7
+                val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                val waveX = (-0.25f + sweepProgress().coerceIn(0f, 1f) * 1.5f) * size.width
+                val waveRadius = maxOf(size.width * 0.28f, 90f)
+                val gridHeight = rows * cellPx + (rows - 1) * gapPx
+                val topOffset = ((size.height - gridHeight) / 2f).coerceAtLeast(0f)
+
+                for (col in 0 until cols) {
+                    val x = col * step
+                    if (x + cellPx > size.width) break
+                    val dist = kotlin.math.abs((x + cellPx * 0.5f) - waveX)
+                    val waveBoost = (1f - (dist / waveRadius)).coerceIn(0f, 1f)
+                    val smoothBoost = waveBoost * waveBoost * (3f - 2f * waveBoost)
+                    for (row in 0 until rows) {
+                        val y = topOffset + row * step
+                        val baseAlpha = 0.045f + (((col * 3 + row * 5) % 4) * 0.012f)
+                        val alpha = (baseAlpha + smoothBoost * 0.14f).coerceIn(0f, 0.24f)
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = alpha),
+                            topLeft = Offset(x, y),
+                            size = Size(cellPx, cellPx),
+                            cornerRadius = corner,
+                        )
                     }
                 }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                SkeletonBlock(
-                    modifier = Modifier
-                        .width(22.dp)
-                        .height(10.dp),
-                    color = contentColor.copy(alpha = 0.65f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                repeat(5) { index ->
-                    SkeletonBlock(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = contentColor.copy(alpha = 0.45f + (index * 0.09f))
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
-                SkeletonBlock(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .height(10.dp),
-                    color = contentColor.copy(alpha = 0.65f)
+                StatsGlassSkeletonPill(
+                    sweepProgress = sweepProgress,
+                    modifier = Modifier.width(88.dp).height(11.dp),
+                    cornerRadius = 5.dp,
                 )
             }
         }
@@ -532,7 +556,10 @@ private fun ChatHeatmapSkeletonCard(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun StatCardSkeleton(modifier: Modifier = Modifier) {
+private fun StatCardSkeleton(
+    sweepProgress: () -> Float,
+    modifier: Modifier = Modifier,
+) {
     val isDark = LocalDarkMode.current
     val containerColor = if (isDark) Color(0xFF000000) else Color.White
     val contentColor = if (isDark) Color(0xFFF2F2F7) else MaterialTheme.colorScheme.onSurface
@@ -552,8 +579,9 @@ private fun StatCardSkeleton(modifier: Modifier = Modifier) {
     ) {
         Column(
             modifier = Modifier
-                .padding(16.dp)
-                .fillMaxHeight(),
+                .fillMaxSize()
+                .statsSpecularSweep(progress = sweepProgress, peakAlpha = 0.09f)
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Box(
@@ -561,6 +589,7 @@ private fun StatCardSkeleton(modifier: Modifier = Modifier) {
                     .size(36.dp)
                     .clip(AppShapes.Chip)
                     .background(Color(0xFF000000))
+                    .statsSpecularSweep(progress = sweepProgress, peakAlpha = 0.16f)
                     .border(
                         BorderStroke(0.5.dp, if (isDark) LiquidGlassTokens.SpecularBorderSubtle else LiquidGlassTokens.LightSpecularBorder),
                         AppShapes.Chip
@@ -568,17 +597,19 @@ private fun StatCardSkeleton(modifier: Modifier = Modifier) {
             )
             Spacer(modifier = Modifier.height(12.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonBlock(
+                StatsGlassSkeletonPill(
+                    sweepProgress = sweepProgress,
                     modifier = Modifier
-                        .width(72.dp)
-                        .height(26.dp),
-                    color = contentColor
+                        .width(74.dp)
+                        .height(24.dp),
+                    cornerRadius = 7.dp,
                 )
-                SkeletonBlock(
+                StatsGlassSkeletonPill(
+                    sweepProgress = sweepProgress,
                     modifier = Modifier
-                        .width(84.dp)
+                        .width(88.dp)
                         .height(12.dp),
-                    color = contentColor.copy(alpha = 0.8f)
+                    cornerRadius = 6.dp,
                 )
             }
         }
@@ -586,19 +617,18 @@ private fun StatCardSkeleton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SkeletonBlock(
-    modifier: Modifier,
-    color: Color
+private fun StatsGlassSkeletonPill(
+    sweepProgress: () -> Float,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 8.dp,
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.16f))
-            .shimmer(
-                isLoading = true,
-                shimmerColor = color.copy(alpha = 0.28f),
-                backgroundColor = color.copy(alpha = 0.82f)
-            )
+            .clip(shape)
+            .background(Color(0xFF000000))
+            .statsSpecularSweep(progress = sweepProgress, peakAlpha = 0.16f, edgeAlpha = 0.045f)
+            .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, shape)
     )
 }
 

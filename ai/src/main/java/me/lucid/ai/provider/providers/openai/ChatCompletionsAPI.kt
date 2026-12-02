@@ -427,6 +427,7 @@ class ChatCompletionsAPI(
             if (params.presencePenalty != null) put("presence_penalty", params.presencePenalty)
             if (params.repetitionPenalty != null) put("repetition_penalty", params.repetitionPenalty)
             if (params.minP != null) put("min_p", params.minP)
+            if (params.topK != null && params.topK > 0) put("top_k", params.topK)
             if (params.stopSequences.isNotEmpty()) {
                 putJsonArray("stop") {
                     params.stopSequences.forEach { add(it) }

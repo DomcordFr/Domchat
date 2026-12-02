@@ -56,7 +56,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.verticalScroll
 import androidx.core.net.toUri
-import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.WindowInsets
@@ -158,6 +157,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -193,7 +193,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -246,6 +245,7 @@ import me.lucid.domchat.ui.components.ui.permission.rememberPermissionState
 import me.lucid.domchat.ui.theme.AppShapes
 import me.lucid.domchat.ui.theme.AppSize
 import me.lucid.domchat.ui.theme.LocalDarkMode
+import me.lucid.domchat.ui.components.ui.LocalLiquidGlassSlider
 import me.lucid.domchat.ui.context.LocalToaster
 import me.lucid.domchat.ui.context.LocalSTTState
 import me.lucid.domchat.ui.hooks.ChatInputState
@@ -717,6 +717,13 @@ fun MinimalChatInput(
         showSamplersSheet || showWallpaperSheet || showCreatorNotesSheet ||
         showStreamingAnimationSheet || showSearchPicker || showReasoningPicker ||
         showSkillsPicker || showLorebooksPicker || showPluginsPicker
+
+    LaunchedEffect(isAnySheetOpen) {
+        if (isAnySheetOpen) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     Box(
         modifier = if (isAnySheetOpen) Modifier.fillMaxSize() else modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
@@ -1151,6 +1158,7 @@ fun MinimalChatInput(
                                     }
                                 },
                                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                                keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     top = 12.dp,
@@ -1295,6 +1303,12 @@ fun MinimalChatInput(
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) {
+                                                me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                                                    modifier = Modifier.matchParentSize(),
+                                                    strokeWidth = 1.6.dp,
+                                                    color = Color(0xFFFF5A5A),
+                                                    durationMs = 1150,
+                                                )
                                                 Box(
                                                     modifier = Modifier
                                                         .size(13.dp)
@@ -1523,6 +1537,7 @@ fun MinimalChatInput(
                                     )
                                 },
                                 lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 5),
+                                keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     top = 16.dp,
@@ -1652,6 +1667,12 @@ fun MinimalChatInput(
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) {
+                                                me.lucid.domchat.ui.motion.OrbitalStatusRing(
+                                                    modifier = Modifier.matchParentSize(),
+                                                    strokeWidth = 1.6.dp,
+                                                    color = Color(0xFFFF5A5A),
+                                                    durationMs = 1150,
+                                                )
                                                 Box(
                                                     modifier = Modifier
                                                         .size(13.dp)
@@ -1898,10 +1919,13 @@ fun MinimalChatInput(
         )
     }
 
+    CompositionLocalProvider(LocalLiquidGlassSlider provides true) {
     if (showTextStylingDialog) {
         val currentRules = settings.displaySetting.rpStyleRules
         var expandedIndex by rememberSaveable { mutableStateOf<Int?>(null) }
-        val existingCustom = currentRules.find { it.pattern !in listOf("\"", "*", "`") }
+        val existingCustom = currentRules.find {
+            it.pattern !in listOf("\"", "*", "`", "plain", ">", "**", "~~", "==", "++", "<mark>", "<u>")
+        }
         var customSymbols by rememberSaveable { mutableStateOf(existingCustom?.pattern ?: "**") }
 
         fun parseColor(hex: String): Color {
@@ -2235,14 +2259,6 @@ fun MinimalChatInput(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     // Red Slider
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Red", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF5252), fontWeight = FontWeight.SemiBold)
-                                        Text("$draftR", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                                    }
                                     DomChatSlider(
                                         value = draftR.toFloat(),
                                         onValueChange = { newR ->
@@ -2255,17 +2271,11 @@ fun MinimalChatInput(
                                         valueRange = 0f..255f,
                                         activeTrackColorOverride = Color(0xFFFF5252),
                                         thumbColorOverride = Color(0xFFFF5252),
+                                        label = "Red",
+                                        valueText = "$draftR",
                                     )
 
                                     // Green Slider
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Green", style = MaterialTheme.typography.bodySmall, color = Color(0xFF4CAF50), fontWeight = FontWeight.SemiBold)
-                                        Text("$draftG", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                                    }
                                     DomChatSlider(
                                         value = draftG.toFloat(),
                                         onValueChange = { newG ->
@@ -2278,17 +2288,11 @@ fun MinimalChatInput(
                                         valueRange = 0f..255f,
                                         activeTrackColorOverride = Color(0xFF4CAF50),
                                         thumbColorOverride = Color(0xFF4CAF50),
+                                        label = "Green",
+                                        valueText = "$draftG",
                                     )
 
                                     // Blue Slider
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Blue", style = MaterialTheme.typography.bodySmall, color = Color(0xFF448AFF), fontWeight = FontWeight.SemiBold)
-                                        Text("$draftB", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                                    }
                                     DomChatSlider(
                                         value = draftB.toFloat(),
                                         onValueChange = { newB ->
@@ -2301,6 +2305,8 @@ fun MinimalChatInput(
                                         valueRange = 0f..255f,
                                         activeTrackColorOverride = Color(0xFF448AFF),
                                         thumbColorOverride = Color(0xFF448AFF),
+                                        label = "Blue",
+                                        valueText = "$draftB",
                                     )
                                 }
                             }
@@ -2392,37 +2398,23 @@ fun MinimalChatInput(
                         )
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Fade Duration", style = MaterialTheme.typography.bodyMedium)
-                            Text("${durationDraft.toInt()} ms", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        }
-                        DomChatSlider(
-                            value = durationDraft,
-                            onValueChange = { durationDraft = it },
-                            valueRange = 100f..1000f,
-                            steps = 17
-                        )
-                    }
+                    DomChatSlider(
+                        value = durationDraft,
+                        onValueChange = { durationDraft = it },
+                        valueRange = 100f..1000f,
+                        steps = 17,
+                        label = "Fade Duration",
+                        valueText = "${durationDraft.toInt()} ms",
+                    )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Starting Opacity", style = MaterialTheme.typography.bodyMedium)
-                            Text("${(startAlphaDraft * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        }
-                        DomChatSlider(
-                            value = startAlphaDraft,
-                            onValueChange = { startAlphaDraft = it },
-                            valueRange = 0f..0.8f,
-                            steps = 15
-                        )
-                    }
+                    DomChatSlider(
+                        value = startAlphaDraft,
+                        onValueChange = { startAlphaDraft = it },
+                        valueRange = 0f..0.8f,
+                        steps = 15,
+                        label = "Starting Opacity",
+                        valueText = "${(startAlphaDraft * 100).toInt()}%",
+                    )
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     }
@@ -2495,6 +2487,7 @@ fun MinimalChatInput(
                         onValueChange = { noteDraft = it },
                         label = { Text("Author's Note Directive", color = Color.White.copy(alpha = 0.7f)) },
                         placeholder = { Text("[Writing style: vivid, slow-burn, emotional]", color = Color.White.copy(alpha = 0.5f)) },
+                        keyboardOptions = me.lucid.domchat.ui.components.ui.SentenceCapitalizationKeyboardOptions,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 100.dp, max = 220.dp)
@@ -2516,28 +2509,14 @@ fun MinimalChatInput(
                             cursorColor = Color.White,
                         )
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Injection Depth",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "${depthDraft.toInt()} messages from bottom",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        DomChatSlider(
-                            value = depthDraft,
-                            onValueChange = { depthDraft = it },
-                            valueRange = 0f..10f,
-                            steps = 9
-                        )
-                    }
+                    DomChatSlider(
+                        value = depthDraft,
+                        onValueChange = { depthDraft = it },
+                        valueRange = 0f..10f,
+                        steps = 9,
+                        label = "Injection Depth",
+                        valueText = "${depthDraft.toInt()} messages from bottom",
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -2601,380 +2580,93 @@ fun MinimalChatInput(
                         .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 36f)
                         .verticalScroll(samplerScrollState)
                         .padding(top = 8.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
 
                 // Temperature
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Temperature", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", tempDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = tempDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - tempDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
-                                tempDraft = it
-                            },
-                            valueRange = 0.0f..2.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = tempDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - tempDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
+                        tempDraft = it
+                    },
+                    valueRange = 0.0f..2.0f,
+                    label = "Temperature",
+                    valueText = String.format(java.util.Locale.US, "%.2f", tempDraft),
+                )
 
                 // Top-K (continuous track without dot ticks)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Top-K", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            val topKInt = topKDraft.toInt()
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = if (topKInt <= 0) "Off (Default)" else "$topKInt",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = topKDraft,
-                            onValueChange = {
-                                if (it.toInt() != topKDraft.toInt()) haptics.perform(HapticPattern.Tick)
-                                topKDraft = it
-                            },
-                            valueRange = 0.0f..100.0f
-                        )
-                    }
-                }
+                val topKInt = topKDraft.toInt()
+                DomChatSlider(
+                    value = topKDraft,
+                    onValueChange = {
+                        if (it.toInt() != topKDraft.toInt()) haptics.perform(HapticPattern.Tick)
+                        topKDraft = it
+                    },
+                    valueRange = 0.0f..100.0f,
+                    label = "Top-K",
+                    valueText = if (topKInt <= 0) "Off (Default)" else "$topKInt",
+                )
 
                 // Min-P
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Min-P Sampling", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", minPDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = minPDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - minPDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
-                                minPDraft = it
-                            },
-                            valueRange = 0.0f..1.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = minPDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - minPDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
+                        minPDraft = it
+                    },
+                    valueRange = 0.0f..1.0f,
+                    label = "Min-P Sampling",
+                    valueText = String.format(java.util.Locale.US, "%.2f", minPDraft),
+                )
 
                 // Top-P
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Top-P", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", topPDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = topPDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - topPDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
-                                topPDraft = it
-                            },
-                            valueRange = 0.0f..1.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = topPDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - topPDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
+                        topPDraft = it
+                    },
+                    valueRange = 0.0f..1.0f,
+                    label = "Top-P",
+                    valueText = String.format(java.util.Locale.US, "%.2f", topPDraft),
+                )
 
                 // Frequency Penalty
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Frequency Penalty", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", freqDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = freqDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - freqDraft) >= 0.1f) haptics.perform(HapticPattern.Tick)
-                                freqDraft = it
-                            },
-                            valueRange = -2.0f..2.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = freqDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - freqDraft) >= 0.1f) haptics.perform(HapticPattern.Tick)
+                        freqDraft = it
+                    },
+                    valueRange = -2.0f..2.0f,
+                    label = "Frequency Penalty",
+                    valueText = String.format(java.util.Locale.US, "%.2f", freqDraft),
+                )
 
                 // Presence Penalty
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Presence Penalty", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", presDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = presDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - presDraft) >= 0.1f) haptics.perform(HapticPattern.Tick)
-                                presDraft = it
-                            },
-                            valueRange = -2.0f..2.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = presDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - presDraft) >= 0.1f) haptics.perform(HapticPattern.Tick)
+                        presDraft = it
+                    },
+                    valueRange = -2.0f..2.0f,
+                    label = "Presence Penalty",
+                    valueText = String.format(java.util.Locale.US, "%.2f", presDraft),
+                )
 
                 // Repetition Penalty
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            fillColor = Color(0xFF000000).copy(alpha = 0.40f),
-                            borderWidth = 0.5.dp,
-                            specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Repetition Penalty", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.liquidGlassSurface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    fillColor = Color.Transparent,
-                                    borderWidth = 0.5.dp,
-                                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle
-                                )
-                            ) {
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.2f", repDraft),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        DomChatSlider(
-                            value = repDraft,
-                            onValueChange = {
-                                if (kotlin.math.abs(it - repDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
-                                repDraft = it
-                            },
-                            valueRange = 1.0f..2.0f
-                        )
-                    }
-                }
+                DomChatSlider(
+                    value = repDraft,
+                    onValueChange = {
+                        if (kotlin.math.abs(it - repDraft) >= 0.05f) haptics.perform(HapticPattern.Tick)
+                        repDraft = it
+                    },
+                    valueRange = 1.0f..2.0f,
+                    label = "Repetition Penalty",
+                    valueText = String.format(java.util.Locale.US, "%.2f", repDraft),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3214,24 +2906,13 @@ fun MinimalChatInput(
                     }
 
                     // Background Blur Slider
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Background Blur", style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                            Text("${blurDraft.toInt()} dp", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
-                        }
-                        DomChatSlider(
-                            value = blurDraft,
-                            onValueChange = { blurDraft = it },
-                            valueRange = 0f..100f
-                        )
-                    }
+                    DomChatSlider(
+                        value = blurDraft,
+                        onValueChange = { blurDraft = it },
+                        valueRange = 0f..100f,
+                        label = "Background Blur",
+                        valueText = "${blurDraft.toInt()} dp",
+                    )
 
                     // Blur Height Reach (only when Bottom Fade)
                     AnimatedVisibility(
@@ -3239,45 +2920,23 @@ fun MinimalChatInput(
                         enter = expandVertically(spring(0.85f, 380f)) + fadeIn(tween(200)),
                         exit = shrinkVertically(spring(0.85f, 380f)) + fadeOut(tween(180))
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Blur Height Reach", style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                                Text("${(blurHeightFractionDraft * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
-                            }
-                            DomChatSlider(
-                                value = blurHeightFractionDraft,
-                                onValueChange = { blurHeightFractionDraft = it },
-                                valueRange = 0.05f..1.0f
-                            )
-                        }
+                        DomChatSlider(
+                            value = blurHeightFractionDraft,
+                            onValueChange = { blurHeightFractionDraft = it },
+                            valueRange = 0.05f..1.0f,
+                            label = "Blur Height Reach",
+                            valueText = "${(blurHeightFractionDraft * 100).toInt()}%",
+                        )
                     }
 
                     // Background Dim Slider
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Background Dim", style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                            Text("${(dimDraft * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
-                        }
-                        DomChatSlider(
-                            value = dimDraft,
-                            onValueChange = { dimDraft = it },
-                            valueRange = 0f..0.95f
-                        )
-                    }
+                    DomChatSlider(
+                        value = dimDraft,
+                        onValueChange = { dimDraft = it },
+                        valueRange = 0f..0.95f,
+                        label = "Background Dim",
+                        valueText = "${(dimDraft * 100).toInt()}%",
+                    )
                 }
 
                 // Sticky Bottom Apply Button with top fade gradient
@@ -3352,6 +3011,7 @@ fun MinimalChatInput(
                 }
             }
         }
+    }
     }
 
     if (showReasoningPicker) {
@@ -4111,51 +3771,30 @@ private fun MinimalPickerContent(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(16.dp),
-                        fillColor = Color(0xFF000000).copy(alpha = 0.25f),
-                        borderWidth = 0.5.dp,
-                        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                    )
-            ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                pickerTabs.forEachIndexed { index, tabTitle ->
-                    val selected = pagerState.currentPage == index
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable {
-                                haptics.perform(HapticPattern.Tick)
-                                importScope.launch { pagerState.animateScrollToPage(index) }
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tabTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.55f)
-                        )
-                    }
-                }
-            }
+            me.lucid.domchat.ui.motion.LiquidGlassSegmentedTabs(
+                tabs = pickerTabs,
+                selectedIndex = pagerState.targetPage,
+                onSelect = { index ->
+                    importScope.launch { pagerState.animateScrollToPage(index) }
+                },
+                height = 42.dp,
+                fontSize = 13.sp,
+                containerCornerRadius = 16.dp,
+                thumbCornerRadius = 12.dp,
+                useRealLiquidGlass = true,
+            )
         }
-    }
 
+        val targetPagerHeight by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (pagerState.targetPage == 0) 232.dp else 400.dp,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+            label = "add_to_chat_pager_height",
+        )
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(400.dp),
+                .height(targetPagerHeight),
         ) { pageIndex ->
             val pageScrollState = rememberScrollState()
             val canScrollUp by remember { derivedStateOf { pageScrollState.canScrollBackward } }
@@ -4166,7 +3805,7 @@ private fun MinimalPickerContent(
                     .padding(horizontal = 16.dp)
                     .fadeEdges(fadeTop = canScrollUp, fadeBottom = canScrollDown, fadeHeight = 36f)
                     .verticalScroll(pageScrollState)
-                    .padding(top = 10.dp, bottom = 48.dp),
+                    .padding(top = 10.dp, bottom = if (pageIndex == 0) 14.dp else 48.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (pageIndex) {
