@@ -2,6 +2,7 @@ package me.lucid.domchat.ui.pages.chat
 
 import me.lucid.domchat.ui.theme.LocalDarkMode
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.liquidInteractiveGlass
@@ -84,6 +85,7 @@ import me.lucid.domchat.Screen
 import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.datastore.getAssistantById
 import me.lucid.domchat.data.datastore.getCurrentAssistant
+import me.lucid.domchat.data.datastore.isUiOled
 import me.lucid.domchat.data.model.Avatar
 import me.lucid.domchat.data.model.Conversation
 import me.lucid.domchat.ui.components.dialog.UniversalDestructiveConfirmDialog
@@ -369,10 +371,24 @@ fun ChatDrawerContent(
                 quickActions = {
                     val haptics = rememberPremiumHaptics()
                     val qaGlassFill = if (isDark) Color(0xFFFFFFFF).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f)
+                    val quickActionGlassModifier = if (settings.displaySetting.isUiOled) {
+                        Modifier.adaptiveGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            borderWidth = 0.dp,
+                            fillColor = Color(0xFF000000),
+                        )
+                    } else {
+                        Modifier.liquidGlassSurface(
+                            shape = RoundedCornerShape(12.dp),
+                            borderWidth = 0.5.dp,
+                            specularBrush = LiquidGlassTokens.SpecularBorderBrush,
+                            fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f),
+                        )
+                    }
                     DomChatDrawerQuickActionGroup {
                         DomChatDrawerQuickAction(
                             label = "Home",
-                            modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
+                            modifier = quickActionGlassModifier,
                             containerColor = Color.Transparent,
                             onClick = {
                                 scope.launch {
@@ -402,7 +418,7 @@ fun ChatDrawerContent(
                         )
                         DomChatDrawerQuickAction(
                             label = stringResource(R.string.menu_statistics_title),
-                            modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
+                            modifier = quickActionGlassModifier,
                             containerColor = Color.Transparent,
                             onClick = {
                                 navController.navigate(Screen.Menu)
@@ -418,7 +434,7 @@ fun ChatDrawerContent(
                         if (settings.displaySetting.enableJanitorHub) {
                             DomChatDrawerQuickAction(
                                 label = "JanitorAI Hub",
-                                modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
+                                modifier = quickActionGlassModifier,
                                 containerColor = Color.Transparent,
                                 onClick = {
                                     navController.navigate(Screen.SettingJanitor())
@@ -441,7 +457,7 @@ fun ChatDrawerContent(
                         }
                         DomChatDrawerQuickAction(
                             label = "Character Hub",
-                            modifier = Modifier.liquidGlassSurface(shape = RoundedCornerShape(12.dp), borderWidth = 0.5.dp, fillColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.30f)),
+                            modifier = quickActionGlassModifier,
                             containerColor = Color.Transparent,
                             onClick = {
                                 navController.navigate(Screen.CharacterHub)
@@ -573,22 +589,15 @@ fun ChatDrawerContent(
 
     when (presentation) {
         ChatDrawerPresentation.Modal -> {
-            val drawerModifier = if (settings.displaySetting.liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.SOFT_FROSTED) {
-                Modifier
-                    .widthIn(max = drawerWidth)
-                    .frostedGlassSurface(shape = drawerShape)
-            } else {
-                Modifier
-                    .widthIn(max = drawerWidth)
-                    .liquidGlassSurface(shape = drawerShape)
-            }
+            val drawerModifier = Modifier
+                .widthIn(max = drawerWidth)
+                .adaptiveGlassSurface(
+                    shape = drawerShape,
+                    specularBrush = LiquidGlassTokens.SpecularBorderBrush,
+                )
             DomChatModalDrawerSheet(
                 drawerShape = drawerShape,
-                drawerContainerColor = if (settings.displaySetting.liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.SOFT_FROSTED) {
-                    Color(0xFF101014).copy(alpha = settings.displaySetting.glassAlpha.coerceIn(0.15f, 0.85f))
-                } else {
-                    Color.Transparent
-                },
+                drawerContainerColor = Color.Transparent,
                 modifier = drawerModifier,
             ) {
                 drawerContent()
@@ -596,21 +605,15 @@ fun ChatDrawerContent(
         }
 
         ChatDrawerPresentation.PermanentPane -> {
-            val drawerModifier = if (settings.displaySetting.liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.SOFT_FROSTED) {
-                Modifier
-                    .fillMaxHeight()
-                    .width(drawerWidth)
-                    .statusBarsPadding()
-                    .frostedGlassSurface(shape = drawerShape)
-                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
-            } else {
-                Modifier
-                    .fillMaxHeight()
-                    .width(drawerWidth)
-                    .statusBarsPadding()
-                    .liquidGlassSurface(shape = drawerShape)
-                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
-            }
+            val drawerModifier = Modifier
+                .fillMaxHeight()
+                .width(drawerWidth)
+                .statusBarsPadding()
+                .adaptiveGlassSurface(
+                    shape = drawerShape,
+                    specularBrush = LiquidGlassTokens.SpecularBorderBrush,
+                )
+                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
             Surface(
                 modifier = drawerModifier,
                 shape = drawerShape,

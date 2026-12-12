@@ -1161,11 +1161,12 @@ private fun ModelItem(
     val activeBadge: @Composable RowScope.() -> Unit = {
         if (select) {
             val badgeShape = RoundedCornerShape(8.dp)
+            val activeDisplay = me.lucid.domchat.ui.context.LocalDisplaySetting.current
             Surface(
                 shape = badgeShape,
                 color = Color.Transparent,
                 contentColor = Color.White,
-                modifier = if (isLiquidGlass) {
+                modifier = if (isLiquidGlass && activeDisplay.liquidGlassMode.isLiquidGlass) {
                     Modifier.liquidGlassSurface(
                         shape = badgeShape,
                         borderWidth = 0.5.dp,

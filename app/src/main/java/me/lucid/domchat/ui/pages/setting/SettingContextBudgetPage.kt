@@ -477,7 +477,7 @@ fun SettingContextBudgetPage(vm: SettingVM = koinViewModel()) {
 
                         // Window Capacity Living Liquid Slider
                         DomChatSlider(
-                            value = animatedMaxContextFloat.coerceIn(4096f, 262144f),
+                            value = maxContextTokens.toFloat().coerceIn(4096f, 262144f),
                             onValueChange = {
                                 isDraggingContextSlider = true
                                 val step = 4096f
@@ -622,7 +622,7 @@ fun SettingContextBudgetPage(vm: SettingVM = koinViewModel()) {
                         )
 
                         DomChatSlider(
-                            value = animatedMaxResponseFloat.coerceIn(512f, 16384f),
+                            value = maxResponseTokens.toFloat().coerceIn(512f, 16384f),
                             onValueChange = {
                                 isDraggingResponseSlider = true
                                 val step = 256f

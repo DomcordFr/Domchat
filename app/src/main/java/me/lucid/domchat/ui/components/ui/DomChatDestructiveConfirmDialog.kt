@@ -48,7 +48,10 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.clip
 import me.lucid.domchat.R
+import me.lucid.domchat.data.datastore.isUiOled
 import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
+import me.lucid.domchat.ui.theme.oledSurface
 import me.lucid.domchat.ui.context.LocalSettings
 import me.lucid.domchat.ui.component.backdrop.LocalAppBackdrop
 import me.lucid.domchat.ui.component.backdrop.isRuntimeShaderSupported
@@ -86,28 +89,21 @@ fun DomChatDestructiveConfirmDialog(
     val containerColor = domChatDialogContainerColor()
     val outerBackdrop = LocalAppBackdrop.current
     val settings = LocalSettings.current
-    val isFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
     val useGlass = outerBackdrop != null && isRuntimeShaderSupported()
 
-    val surfaceModifier: Modifier = if (useGlass) {
-        if (isFrosted) {
-            Modifier.frostedGlassSurface(
-                shape = dialogShape,
-                borderWidth = 0.5.dp,
-                specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                fillColor = Color.Transparent,
-            )
-        } else {
-            Modifier.liquidGlassSurface(
-                shape = dialogShape,
-                borderWidth = 0.5.dp,
-                specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                fillColor = Color.Transparent,
-                glassMode = LiquidGlassMode.BALANCED_BLEND,
-            )
-        }
-    } else {
-        Modifier.border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, dialogShape)
+    val surfaceModifier: Modifier = when {
+        settings.displaySetting.isUiOled -> Modifier.oledSurface(
+            shape = dialogShape,
+            borderWidth = 0.5.dp,
+            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+        )
+        useGlass -> Modifier.adaptiveGlassSurface(
+            shape = dialogShape,
+            borderWidth = 0.5.dp,
+            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+            fillColor = Color.Transparent,
+        )
+        else -> Modifier.border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, dialogShape)
     }
 
     var isClosing by remember { mutableStateOf(false) }

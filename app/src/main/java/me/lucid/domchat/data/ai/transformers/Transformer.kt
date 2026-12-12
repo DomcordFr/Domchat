@@ -10,6 +10,7 @@ class TransformerContext(
     val context: Context,
     val model: Model,
     val assistant: Assistant,
+    val conversationActiveChatPresetId: String? = null,
     private val generationAnnotations: MutableList<UIMessageAnnotation>? = null,
     private val progressAnnotations: MutableList<UIMessageAnnotation>? = null,
     private val onProgressAnnotationsChanged: (suspend (List<UIMessageAnnotation>) -> Unit)? = null,
@@ -126,9 +127,15 @@ suspend fun List<UIMessage>.visualTransforms(
     model: Model,
     assistant: Assistant,
     onlyLatest: Boolean = false,
+    conversationActiveChatPresetId: String? = null,
 ): List<UIMessage> {
     if (isEmpty()) return this
-    val ctx = TransformerContext(context, model, assistant)
+    val ctx = TransformerContext(
+        context = context,
+        model = model,
+        assistant = assistant,
+        conversationActiveChatPresetId = conversationActiveChatPresetId,
+    )
     if (onlyLatest) {
         val lastIndex = this.lastIndex
         val lastMsg = this[lastIndex]
@@ -158,8 +165,14 @@ suspend fun List<UIMessage>.onGenerationFinish(
     context: Context,
     model: Model,
     assistant: Assistant,
+    conversationActiveChatPresetId: String? = null,
 ): List<UIMessage> {
-    val ctx = TransformerContext(context, model, assistant)
+    val ctx = TransformerContext(
+        context = context,
+        model = model,
+        assistant = assistant,
+        conversationActiveChatPresetId = conversationActiveChatPresetId,
+    )
     return transformers.fold(this) { acc, transformer ->
         if (transformer is OutputMessageTransformer) {
             transformer.onGenerationFinish(ctx, acc)

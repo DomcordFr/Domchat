@@ -4,7 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +81,7 @@ fun Modifier.entrance(
     distance: Dp = 30.dp,
     allow: Boolean = true,
     blur: Dp = 0.dp,
+    onFinished: (() -> Unit)? = null,
 ): Modifier {
     val shouldAnimate = remember(key) {
         allow && !motionPolicy.reduceMotion && EntrancePlayed.markIfNew(key)
@@ -87,6 +90,7 @@ fun Modifier.entrance(
         return this
     }
     val progress = remember(key) { Animatable(0f) }
+    val latestOnFinished by rememberUpdatedState(onFinished)
     val distancePx = with(LocalDensity.current) { distance.toPx() }
     val blurPx = with(LocalDensity.current) { blur.toPx() }
     LaunchedEffect(key) {
@@ -101,6 +105,7 @@ fun Modifier.entrance(
                 stiffness = 260f,
             )
         )
+        latestOnFinished?.invoke()
     }
     var result = this.graphicsLayer {
         val p = progress.value

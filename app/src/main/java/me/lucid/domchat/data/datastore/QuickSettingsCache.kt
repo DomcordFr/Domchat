@@ -66,25 +66,39 @@ class QuickSettingsCache(context: Context) {
      */
     fun updateCache(settings: Settings) {
         if (settings.init) return // Don't cache dummy settings
+        // Strip heavy prompt presets and regex packs (e.g. Vexa ~680 KB+) from the synchronous
+        // SharedPreferences cold-start cache so frame-1 UI appearance loads instantly without XML bloat.
+        val lightweightDisplay = settings.displaySetting.copy(
+            chatPresets = emptyList(),
+            globalRegexes = emptyList(),
+            promptPresets = emptyList(),
+        )
         val assistantChanged = lastCachedAssistantId != settings.assistantId
-        val displayChanged = lastCachedDisplaySetting != settings.displaySetting
+        val displayChanged = lastCachedDisplaySetting != lightweightDisplay
         if (!assistantChanged && !displayChanged) return
         lastCachedAssistantId = settings.assistantId
-        lastCachedDisplaySetting = settings.displaySetting
+        lastCachedDisplaySetting = lightweightDisplay
 
         prefs.edit {
             if (assistantChanged) {
                 putString(KEY_ASSISTANT_ID, settings.assistantId.toString())
             }
             if (displayChanged) {
-                putString(KEY_NEW_CHAT_HEADER_STYLE, settings.displaySetting.newChatHeaderStyle.name)
-                putString(KEY_NEW_CHAT_CONTENT_STYLE, settings.displaySetting.newChatContentStyle.name)
-                putString(KEY_DISPLAY_SETTING_JSON, me.lucid.domchat.utils.JsonInstant.encodeToString(settings.displaySetting))
+                putString(KEY_NEW_CHAT_HEADER_STYLE, lightweightDisplay.newChatHeaderStyle.name)
+                putString(KEY_NEW_CHAT_CONTENT_STYLE, lightweightDisplay.newChatContentStyle.name)
+                putString(KEY_DISPLAY_SETTING_JSON, me.lucid.domchat.utils.JsonInstant.encodeToString(lightweightDisplay))
             }
             putBoolean(KEY_HAS_CACHED_VALUES, true)
         }
     }
     
+    fun resetAssistantToDefault() {
+        lastCachedAssistantId = DEFAULT_ASSISTANT_ID
+        prefs.edit {
+            putString(KEY_ASSISTANT_ID, DEFAULT_ASSISTANT_ID.toString())
+        }
+    }
+
     /**
      * Create a Settings object with cached values merged into defaults.
      * This provides a better initial state than dummy() while DataStore loads.

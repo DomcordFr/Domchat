@@ -93,6 +93,8 @@ import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassBubbleSurface
 import me.lucid.domchat.ui.theme.frostedGlassBubbleSurface
 import me.lucid.domchat.data.datastore.InterfaceStyle
+import me.lucid.domchat.data.datastore.resolvedBubbleStyle
+import me.lucid.domchat.ui.theme.oledSurface
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import androidx.compose.ui.graphics.luminance
 import me.lucid.domchat.ui.components.richtext.MarkdownBlock
@@ -635,7 +637,13 @@ private fun AnimatedSinglePill(
                         } else {
                             baseTone.copy(alpha = effectiveAlpha)
                         }
-                        when (display.bubbleInterfaceStyle) {
+                        when (display.resolvedBubbleStyle) {
+                            InterfaceStyle.OLED -> Modifier.oledSurface(
+                                shape = pillShape,
+                                borderWidth = 0.5.dp,
+                                specularBrush = specularBorder ?: LiquidGlassTokens.SpecularBorderSubtle,
+                                fillColor = Color(0xFF000000),
+                            )
                             InterfaceStyle.FROSTED -> Modifier.frostedGlassBubbleSurface(
                                 shape = pillShape,
                                 borderWidth = 0.5.dp,
@@ -1419,15 +1427,19 @@ private fun SinglePill(
         neutralTone
     }
 
-    val pillContainerColor = if (isTransparentStyle) {
-        Color.Transparent
-    } else if (isGlassy) {
-        if (effectiveAlpha <= 0.02f) Color.Transparent else baseTone.copy(alpha = effectiveAlpha)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+    val activeDisplay = me.lucid.domchat.ui.context.LocalDisplaySetting.current
+    val pillContainerColor = when {
+        isTransparentStyle -> Color.Transparent
+        activeDisplay.resolvedBubbleStyle == InterfaceStyle.OLED -> Color(0xFF000000)
+        isGlassy -> if (effectiveAlpha <= 0.02f) Color.Transparent else baseTone.copy(alpha = effectiveAlpha)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
-    val pillSpecularBorder = if (isTransparentStyle || (!isGlassy && bubbleBlur <= 0f)) null else androidx.compose.foundation.BorderStroke(
+    val pillSpecularBorder = if (isTransparentStyle || (!isGlassy && bubbleBlur <= 0f)) {
+        null
+    } else if (activeDisplay.resolvedBubbleStyle == InterfaceStyle.OLED) {
+        androidx.compose.foundation.BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
+    } else androidx.compose.foundation.BorderStroke(
         if (effectiveAlpha <= 0.05f) 0.75.dp else 0.5.dp,
         androidx.compose.ui.graphics.Brush.verticalGradient(
             listOf(

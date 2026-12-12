@@ -156,19 +156,22 @@ fun MessageRegexSettingsCard(
     var lastAddedRegexId by remember { mutableStateOf<Uuid?>(null) }
 
     val importStRegexLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
-                    } ?: uri.lastPathSegment
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Could not read selected file.")
-                    SillyTavernRegexCodec.parseSillyTavernRegexes(raw, fileName).getOrThrow()
+                    val files = uris.map { uri ->
+                        val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                            val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+                        } ?: uri.lastPathSegment
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: error("Could not read ${fileName ?: "selected file"}.")
+                        fileName to bytes
+                    }
+                    SillyTavernRegexCodec.parseRegexesFromFiles(files).getOrThrow()
                 }
             }
             result.onSuccess { importedRules ->
@@ -191,12 +194,38 @@ fun MessageRegexSettingsCard(
                         visualOnly = rule.markdownOnly,
                     )
                 }
+                // Upsert by normalized name so re-importing a Tavo .zip or ST pack updates existing character rules
+                val merged = assistant.regexes.toMutableList()
+                val indexByName = HashMap<String, Int>()
+                merged.forEachIndexed { idx, existing ->
+                    val key = existing.name.trim().lowercase()
+                    if (key.isNotEmpty() && !indexByName.containsKey(key)) indexByName[key] = idx
+                }
+                var addedCount = 0
+                var updatedCount = 0
+                for (incoming in converted) {
+                    val key = incoming.name.trim().lowercase()
+                    val existingIdx = if (key.isNotEmpty()) indexByName[key] else null
+                    if (existingIdx != null) {
+                        merged[existingIdx] = incoming.copy(id = merged[existingIdx].id)
+                        updatedCount++
+                    } else {
+                        if (key.isNotEmpty()) indexByName[key] = merged.size
+                        merged.add(incoming)
+                        addedCount++
+                    }
+                }
                 lastAddedRegexId = converted.firstOrNull()?.id
-                onUpdate(assistant.copy(regexes = assistant.regexes + converted))
+                onUpdate(assistant.copy(regexes = merged))
                 haptics.perform(HapticPattern.Success)
-                toaster.show("Imported ${converted.size} SillyTavern regex rule(s)", type = ToastType.Success)
+                val msg = when {
+                    addedCount > 0 && updatedCount > 0 -> "Added $addedCount and updated $updatedCount regex rule(s)"
+                    updatedCount > 0 -> "Updated $updatedCount existing regex rule(s)"
+                    else -> "Imported $addedCount regex rule(s)"
+                }
+                toaster.show(msg, type = ToastType.Success)
             }.onFailure { err ->
-                toaster.show(err.message ?: "Failed to import regex JSON", type = ToastType.Error)
+                toaster.show(err.message ?: "Failed to import regex file(s)", type = ToastType.Error)
             }
         }
     }
@@ -249,7 +278,7 @@ fun MessageRegexSettingsCard(
                     Surface(
                         onClick = {
                             haptics.perform(HapticPattern.Pop)
-                            importStRegexLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            importStRegexLauncher.launch(arrayOf("*/*"))
                         },
                         shape = ActionButtonShape,
                         color = PureBlackBg,

@@ -372,12 +372,47 @@ data class SavedJanitorCreator(
     val isVerified: Boolean = false,
 )
 
-/** Interface glass style: refractive liquid glass or soft frosted blur. */
+/** Interface glass style: refractive liquid glass, soft frosted blur, or pure OLED black with glassy borders. */
 @Serializable
 enum class InterfaceStyle {
     GLASS,
-    FROSTED
+    FROSTED,
+    OLED;
+
+    val isLiquid: Boolean get() = this == GLASS
+    val isFrosted: Boolean get() = this == FROSTED
+    val isOled: Boolean get() = this == OLED
 }
+
+val DisplaySetting.isUiOled: Boolean
+    get() = liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.OLED
+
+val DisplaySetting.isUiFrosted: Boolean
+    get() = liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.SOFT_FROSTED
+
+val DisplaySetting.isUiLiquidGlass: Boolean
+    get() = liquidGlassMode.isLiquidGlass
+
+val DisplaySetting.resolvedBubbleStyle: InterfaceStyle
+    get() = if (linkUiAndBubbleStyle) {
+        when (liquidGlassMode) {
+            me.lucid.domchat.data.model.LiquidGlassMode.OLED -> InterfaceStyle.OLED
+            me.lucid.domchat.data.model.LiquidGlassMode.SOFT_FROSTED -> InterfaceStyle.FROSTED
+            me.lucid.domchat.data.model.LiquidGlassMode.BALANCED_BLEND,
+            me.lucid.domchat.data.model.LiquidGlassMode.FULL_WATER_LENS -> InterfaceStyle.GLASS
+        }
+    } else {
+        bubbleInterfaceStyle
+    }
+
+val DisplaySetting.isBubbleOled: Boolean
+    get() = resolvedBubbleStyle == InterfaceStyle.OLED
+
+val DisplaySetting.isBubbleFrosted: Boolean
+    get() = resolvedBubbleStyle == InterfaceStyle.FROSTED
+
+val DisplaySetting.isBubbleLiquidGlass: Boolean
+    get() = resolvedBubbleStyle == InterfaceStyle.GLASS
 
 @Serializable
 enum class GlassPreset {

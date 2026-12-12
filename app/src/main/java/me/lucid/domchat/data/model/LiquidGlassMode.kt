@@ -23,5 +23,15 @@ enum class LiquidGlassMode {
      * Full Water Lens:
      * Full optical effect. Everything bends and shines like real liquid glass.
      */
-    FULL_WATER_LENS
+    FULL_WATER_LENS,
+
+    /**
+     * Pure OLED:
+     * True #000000 black backgrounds with crisp glassy borders and zero blur or shader overhead.
+     */
+    OLED;
+
+    val isOled: Boolean get() = this == OLED
+    val isFrosted: Boolean get() = this == SOFT_FROSTED
+    val isLiquidGlass: Boolean get() = this == BALANCED_BLEND || this == FULL_WATER_LENS
 }

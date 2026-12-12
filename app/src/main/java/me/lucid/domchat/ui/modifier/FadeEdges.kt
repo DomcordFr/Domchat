@@ -232,7 +232,8 @@ fun Modifier.fadeHorizontalEdges(
     rightProgress: () -> Float = { 0f },
     fadeWidthDp: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(40f),
 ): Modifier = graphicsLayer {
-    compositingStrategy = CompositingStrategy.Offscreen
+    val needsOffscreen = leftProgress() > 0.005f || rightProgress() > 0.005f
+    compositingStrategy = if (needsOffscreen) CompositingStrategy.Offscreen else CompositingStrategy.Auto
 }.drawWithContent {
     drawContent()
     val l = leftProgress().coerceIn(0f, 1f)

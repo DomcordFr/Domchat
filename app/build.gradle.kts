@@ -59,8 +59,8 @@ android {
         applicationId = "com.domchat.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 47
-        versionName = "1.1"
+        versionCode = 48
+        versionName = "1.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

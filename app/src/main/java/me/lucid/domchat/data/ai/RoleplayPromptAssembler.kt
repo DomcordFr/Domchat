@@ -12,27 +12,44 @@ import me.lucid.domchat.data.model.StandardPresetMarkers
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 /**
  * SillyTavern-grade Roleplay Prompt & Macro Assembler.
  * Handles SillyTavern Chat Completion Presets, depth-based prompt injection,
- * stateful preset variables (`setvar`/`getvar`/`addvar`), comment/trim stripping,
+ * stateful preset variables (`setvar`/`getvar`/`addvar`/`incvar`/`decvar` and global vars),
+ * nested-brace macro blocks, `{{noop}}`/`{{roll::NdM}}`/`{{random::...}}`, comment/trim stripping,
  * non-recursive single-pass macro evaluation, and prompt post-processing.
  */
 object RoleplayPromptAssembler {
 
-    private val COMMENT_MACRO_REGEX = Regex("""\{\{//[^}]*\}\}""")
     private val TRIM_MACRO_REGEX = Regex("""[ \t\r\n]*\{\{trim\}\}[ \t\r\n]*""", RegexOption.IGNORE_CASE)
-    private val VAR_MACRO_REGEX = Regex(
-        """\{\{(setvar|getvar|addvar)::([^:}]+?)(?:::([^}]*))?\}\}""",
+    private val NOOP_MACRO_REGEX = Regex("""\{\{noop\}\}""", RegexOption.IGNORE_CASE)
+    private val DICE_ROLL_REGEX = Regex("""^(\d{0,3})d(\d{1,6})([+-]\d{1,6})?$""", RegexOption.IGNORE_CASE)
+
+    private val MACRO_SINGLE_PASS_REGEX = Regex(
+        """\{\{(char|char_name|user|user_name|user_pronouns|user_pronoun|pronouns|sub|obj|poss|poss_p|ref|bot|model|time|date|newline|noop|persona|description|personality|scenario|original|lastMessage|lastUserMessage|lastCharMessage|random::[^}]+|roll::[^}]+)\}\}|\{(char|char_name|user|user_name|bot)\}|<(?i:char|user|bot)>""",
         RegexOption.IGNORE_CASE
     )
 
-    private val MACRO_SINGLE_PASS_REGEX = Regex(
-        """\{\{(char|char_name|user|user_name|user_pronouns|user_pronoun|pronouns|sub|obj|poss|poss_p|ref|bot|model|time|date|newline|persona|description|personality|scenario|original|lastMessage|lastUserMessage|lastCharMessage|random::[^}]+)\}\}|\{(char|char_name|user|user_name|bot)\}|<(?i:char|user|bot)>""",
-        RegexOption.IGNORE_CASE
-    )
+    private val sharedGlobalVariables = ConcurrentHashMap<String, String>()
+
+    fun globalVariablesSnapshot(): MutableMap<String, String> = HashMap(sharedGlobalVariables)
+
+    fun seedGlobalVariablesFromPreset(preset: ChatPreset?) {
+        if (preset == null) return
+        val dummyCtx = PresetMacroContext(
+            charName = "",
+            userName = "",
+            variables = globalVariablesSnapshot(),
+        )
+        preset.prompts.asSequence().filter { it.enabled && !it.marker }.forEach { block ->
+            if (block.content.contains("globalvar::", ignoreCase = true)) {
+                processVariableMacros(block.content, dummyCtx)
+            }
+        }
+    }
 
     data class PresetMacroContext(
         val charName: String,
@@ -88,43 +105,23 @@ object RoleplayPromptAssembler {
     ): String {
         if (text.isBlank()) return ""
 
-        // 1. Strip ST inline comments {{// ...}}
-        var working = COMMENT_MACRO_REGEX.replace(text, "")
+        // 1. Strip ST inline comments {{// ...}} cleanly (including nested braces)
+        var working = stripCommentMacros(text)
 
-        // 2. Process stateful preset variables ({{setvar::k::v}}, {{getvar::k}}, {{addvar::k::delta}})
+        // 2. Strip {{noop}} early so nested {{setvar::x::{{noop}}}} stores ""
+        if (working.contains("noop", ignoreCase = true)) {
+            working = NOOP_MACRO_REGEX.replace(working, "")
+        }
+
+        // 3. Process stateful preset variables with brace-counting so nested {{char}}/{{roll::...}} stay intact
         if (working.contains("var::", ignoreCase = true)) {
-            working = VAR_MACRO_REGEX.replace(working) { match ->
-                val op = match.groupValues[1].lowercase(Locale.ROOT)
-                val key = match.groupValues[2].trim()
-                val arg = match.groupValues.getOrElse(3) { "" }
-                when (op) {
-                    "setvar" -> {
-                        ctx.variables[key] = arg
-                        ""
-                    }
-                    "getvar" -> ctx.variables[key].orEmpty()
-                    "addvar" -> {
-                        val existing = ctx.variables[key].orEmpty()
-                        val a = existing.toDoubleOrNull()
-                        val b = arg.toDoubleOrNull()
-                        val updated = if (a != null && b != null) {
-                            val sum = a + b
-                            if (sum % 1.0 == 0.0) sum.toLong().toString() else sum.toString()
-                        } else {
-                            existing + arg
-                        }
-                        ctx.variables[key] = updated
-                        ""
-                    }
-                    else -> ""
-                }
-            }
+            working = processVariableMacros(working, ctx)
         }
 
         val timeStr by lazy { SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()) }
         val dateStr by lazy { SimpleDateFormat("MMMM d, yyyy", Locale.getDefault()).format(Date()) }
 
-        // 3. Single-pass macro substitution (non-recursive)
+        // 4. Single-pass macro substitution (non-recursive)
         working = MACRO_SINGLE_PASS_REGEX.replace(working) { match ->
             val value = match.value
             val macroKey = when {
@@ -146,6 +143,7 @@ object RoleplayPromptAssembler {
                 macroKey == "time" -> timeStr
                 macroKey == "date" -> dateStr
                 macroKey == "newline" -> "\n"
+                macroKey == "noop" -> ""
                 macroKey == "persona" -> ctx.personaDescription
                 macroKey == "description" -> ctx.charDescription
                 macroKey == "personality" -> ctx.charPersonality
@@ -153,8 +151,16 @@ object RoleplayPromptAssembler {
                 macroKey == "original" -> ctx.original
                 macroKey.startsWith("random::") -> {
                     val rawOptions = value.removePrefix("{{").substringAfter("::").removeSuffix("}}")
-                    val options = rawOptions.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val options = if (rawOptions.contains("::")) {
+                        rawOptions.split("::").map { it.trim() }.filter { it.isNotEmpty() }
+                    } else {
+                        rawOptions.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    }
                     if (options.isNotEmpty()) options[Random.nextInt(options.size)] else ""
+                }
+                macroKey.startsWith("roll::") -> {
+                    val expr = value.removePrefix("{{").substringAfter("::").removeSuffix("}}").trim()
+                    evaluateDiceRoll(expr)
                 }
                 macroKey == "lastmessage" -> ctx.lastMessage
                 macroKey == "lastusermessage" -> ctx.lastUserMessage
@@ -163,12 +169,136 @@ object RoleplayPromptAssembler {
             }
         }
 
-        // 4. Collapse whitespace around {{trim}}
+        // 5. Collapse whitespace around {{trim}}
         if (working.contains("{{trim}}", ignoreCase = true)) {
             working = TRIM_MACRO_REGEX.replace(working, "")
         }
 
         return working
+    }
+
+    private fun stripCommentMacros(text: String): String {
+        if (!text.contains("{{//")) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            if (text.startsWith("{{//", i)) {
+                var depth = 1
+                var j = i + 4
+                while (j < text.length - 1 && depth > 0) {
+                    if (text[j] == '{' && text[j + 1] == '{') {
+                        depth++
+                        j += 2
+                    } else if (text[j] == '}' && text[j + 1] == '}') {
+                        depth--
+                        j += 2
+                    } else {
+                        j++
+                    }
+                }
+                i = if (depth == 0) j else text.length
+            } else {
+                out.append(text[i])
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private fun processVariableMacros(text: String, ctx: PresetMacroContext): String {
+        val prefixes = listOf(
+            "setglobalvar::", "getglobalvar::", "addglobalvar::",
+            "setvar::", "getvar::", "addvar::", "incvar::", "decvar::",
+        )
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            if (i + 1 < text.length && text[i] == '{' && text[i + 1] == '{') {
+                val matchedPrefix = prefixes.firstOrNull { prefix ->
+                    text.regionMatches(i + 2, prefix, 0, prefix.length, ignoreCase = true)
+                }
+                if (matchedPrefix != null) {
+                    var depth = 1
+                    var j = i + 2
+                    while (j < text.length - 1 && depth > 0) {
+                        if (text[j] == '{' && text[j + 1] == '{') {
+                            depth++
+                            j += 2
+                        } else if (text[j] == '}' && text[j + 1] == '}') {
+                            depth--
+                            j += 2
+                        } else {
+                            j++
+                        }
+                    }
+                    if (depth == 0) {
+                        val inner = text.substring(i + 2, j - 2)
+                        val firstSep = inner.indexOf("::")
+                        val op = inner.substring(0, firstSep).lowercase(Locale.ROOT)
+                        val rest = inner.substring(firstSep + 2)
+                        val secondSep = rest.indexOf("::")
+                        val key = (if (secondSep >= 0) rest.substring(0, secondSep) else rest).trim()
+                        val arg = if (secondSep >= 0) rest.substring(secondSep + 2) else ""
+                        val isGlobal = op.contains("global")
+
+                        val replacement = when (op) {
+                            "setvar", "setglobalvar" -> {
+                                ctx.variables[key] = arg
+                                if (isGlobal) sharedGlobalVariables[key] = arg
+                                ""
+                            }
+                            "getvar", "getglobalvar" -> {
+                                ctx.variables[key]
+                                    ?: (if (isGlobal) sharedGlobalVariables[key] else null)
+                                    ?: ""
+                            }
+                            "addvar", "addglobalvar" -> {
+                                val existing = ctx.variables[key]
+                                    ?: (if (isGlobal) sharedGlobalVariables[key] else null)
+                                    ?: ""
+                                val a = existing.toDoubleOrNull()
+                                val b = arg.toDoubleOrNull()
+                                val updated = if (a != null && b != null) {
+                                    val sum = a + b
+                                    if (sum % 1.0 == 0.0) sum.toLong().toString() else sum.toString()
+                                } else {
+                                    existing + arg
+                                }
+                                ctx.variables[key] = updated
+                                if (isGlobal) sharedGlobalVariables[key] = updated
+                                ""
+                            }
+                            "incvar", "decvar" -> {
+                                val existing = ctx.variables[key]?.toDoubleOrNull() ?: 0.0
+                                val next = if (op == "incvar") existing + 1.0 else existing - 1.0
+                                val formatted = if (next % 1.0 == 0.0) next.toLong().toString() else next.toString()
+                                ctx.variables[key] = formatted
+                                formatted
+                            }
+                            else -> ""
+                        }
+                        out.append(replacement)
+                        i = j
+                        continue
+                    }
+                }
+            }
+            out.append(text[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun evaluateDiceRoll(expr: String): String {
+        val m = DICE_ROLL_REGEX.matchEntire(expr.trim()) ?: return expr
+        val count = (m.groupValues[1].toIntOrNull() ?: 1).coerceIn(1, 100)
+        val sides = (m.groupValues[2].toIntOrNull() ?: 20).coerceIn(1, 1_000_000)
+        val mod = m.groupValues[3].toIntOrNull() ?: 0
+        var total = mod
+        repeat(count) {
+            total += Random.nextInt(1, sides + 1)
+        }
+        return total.toString()
     }
 
     data class PresetCompilationInput(
@@ -225,12 +355,6 @@ object RoleplayPromptAssembler {
             .filter { !it.marker && it.injectionPosition == PresetBlockPosition.IN_CHAT_DEPTH }
             .sortedBy { it.injectionOrder }
 
-        val historyWithDepth = injectDepthBlocks(
-            historyMessages = input.historyMessages,
-            depthBlocks = depthBlocks,
-            ctx = ctx,
-        )
-
         val compiled = mutableListOf<UIMessage>()
         if (input.extraSystemPreamble.isNotBlank()) {
             compiled += UIMessage.system(input.extraSystemPreamble.trim())
@@ -277,7 +401,14 @@ object RoleplayPromptAssembler {
                         if (input.extraSystemPostamble.isNotBlank()) {
                             compiled += UIMessage.system(input.extraSystemPostamble.trim())
                         }
-                        compiled.addAll(historyWithDepth)
+                        // Evaluate depth injections here so variables set in pre-history blocks are live
+                        compiled.addAll(
+                            injectDepthBlocks(
+                                historyMessages = input.historyMessages,
+                                depthBlocks = depthBlocks,
+                                ctx = ctx,
+                            )
+                        )
                         chatHistoryEmitted = true
                     }
                 }
@@ -296,7 +427,13 @@ object RoleplayPromptAssembler {
             if (input.extraSystemPostamble.isNotBlank()) {
                 compiled += UIMessage.system(input.extraSystemPostamble.trim())
             }
-            compiled.addAll(historyWithDepth)
+            compiled.addAll(
+                injectDepthBlocks(
+                    historyMessages = input.historyMessages,
+                    depthBlocks = depthBlocks,
+                    ctx = ctx,
+                )
+            )
         }
 
         // Optional assistant prefill

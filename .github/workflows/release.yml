@@ -127,35 +127,31 @@ jobs:
           tag_name: v${{ steps.version.outputs.name }}
           name: "Domchat v${{ steps.version.outputs.name }}"
           body: |
-            ## Welcome to Domchat v1.1
+            ## Welcome to Domchat v${{ steps.version.outputs.name }}
 
-            This update brings full SillyTavern preset and script compatibility, richer formatting in chats, creator browsing in JanitorAI Hub, built-in fonts, and a smoother Liquid Glass feel across the whole app.
+            This update adds Pure OLED mode, a cleaner Display Settings layout, faster Frosted Glass, SillyTavern `.zip` and multi-file preset/regex imports, richer in-chat context details, and smoother haptics.
 
             ### What's New
 
-            #### SillyTavern Presets, Scripts & Rich Formatting
-            - **Chat Presets:** Import and customize SillyTavern-compatible presets with reorderable prompt entries, swipe-to-delete, and sticky category tabs.
-            - **Regex Scripts:** Full support for global and preset regex scripts with rule weights and clean non-global replacements.
-            - **Lorebooks & Cards:** Overhauled Lorebooks (World Info) and SillyTavern card fields, plus batch character import and export haptics.
-            - **Rich HTML/CSS & Macros:** Styled HTML/CSS cards inside chats, cleaner code blocks, a roomy 700dp CSS notes editor, and single-brace `{user}`, `{char}`, and `{bot}` macro support.
+            #### Pure OLED Mode & Display Settings
+            - **Pure OLED Style:** Added a true-black Pure OLED mode across surfaces, pop-overs, and chat bubbles.
+            - **Cleaner Display Settings:** Reorganized Display Settings into dedicated sub-pages with plain hub icons, live previews, smoother sliders, and reliable switching back from OLED mode.
+            - **Consistent Glass & OLED Borders:** Kept Liquid Glass borders on the composer `+` button and side-drawer cards while using subtle borders across Settings in OLED mode.
 
-            #### JanitorAI Hub & Character Hub
-            - **Creators & Following:** Browse Creators, Following, and full Creator Profile pages directly inside JanitorAI Hub.
-            - **DataCat Creator Links:** Automatically resolves DataCat creator links to clickable profiles, and clearly marks unavailable creators inside the "Created by" badge.
-            - **Smooth Back Navigation:** Returning from a creator profile in Character Hub takes you straight back to Character Hub and remembers your scroll position and selected group.
-            - **JAI Hub Privacy Toggle:** Added a switch in **About Domchat** to completely disable JanitorAI Hub across the app if you prefer zero backend requests.
-            - **Card & Picker Polish:** Token counts on character cards, collapsible group tabs, smooth horizontal tag fades, top-aligned card art, and a taller search fade in the chat Character Picker.
+            #### Faster, Cleaner Frosted Glass
+            - **Performance Boost:** Optimized Frosted Glass rendering for smoother scrolling and transitions without changing Liquid Glass.
+            - **Visual Fix:** Fixed milky-white frosted fill glitches on glass surfaces.
 
-            #### Typography, Liquid Glass & Visual Polish
-            - **Built-In Fonts:** Added 6 built-in fonts (SF Pro, Geist, Google Sans, New York, Geist Serif, Instrument Serif) and 3 mono variants, with Geist Serif and Geist Mono set as defaults.
-            - **Living Liquid Sliders & Context Budget:** Redesigned sliders with live tracking and a floating black glass velocity badge, animated Context Budget presets, and a 128k liquid context graph.
-            - **Liquid Glass & Motion:** 5dp optical edge blur across Settings and pop-overs, silkier back-navigation glides, pure-black glass switches, a liquid wave + emerald burst on Start Chat, and refreshed app icons.
-            - **Stats Heatmap:** Glassy loading animation, black glassy highlight on the selected month badge, and smooth left/right edge fades on the day grid.
+            #### Presets & Regex Imports
+            - **SillyTavern Preset `.zip` & Multi-File Imports:** Import `.zip` packs of SillyTavern presets (including bundled regex scripts) or select multiple `.json` preset and regex files at once.
+            - **No More Duplicate Scripts:** Re-importing an existing preset or regex script now updates it in place instead of creating duplicates, and duplicate regex cache bloat is automatically cleaned up.
+            - **Better Compatibility:** Improved SillyTavern preset/regex handling and prompt assembly.
 
-            #### Chat & Reliability Fixes
-            - **Always-Visible Delete & Quick Fork:** Added a quick Fork icon and an always-visible Delete button on the left of Fork under both your messages and character replies (deleting only the current swipe when alternates exist).
-            - **Smoother Streaming & Context:** Fixed streaming auto-scroll stalling and fade freezes, enforced your configured context cap during generation, locked older bot message swipes, and stopped empty or reasoning-only aborted replies.
-            - **Everyday Polish:** Clean character names for chat titles, keeping the current character on New Chat, blank homepage on Home, sentence auto-capitalization, reliable message edit saving, and Web fallback on the Updates page if GitHub's API is rate-limited.
+            #### Chat & Everyday Polish
+            - **Full Context Details:** The in-chat Context pop-over now shows accurate, complete chat context details and token usage.
+            - **Plain Text Styling:** Added Plain Text styling controls for chat messages.
+            - **Clean Fresh Launches:** Cold-starting the app now cleanly opens on the default generic assistant.
+            - **Haptics & Badge Polish:** Start Chat haptic feedback now plays cleanly at the start and end of the Start Chat button animation (without buzzing when entering a chat), and the **Branch** badge in All Chats now uses the black background, glassy border, and white text style.
 
             ### Which APK Should I Download?
             - **`Domchat_${{ steps.version.outputs.name }}_stable-arm64-v8a-release.apk`** (Recommended): Best choice for almost all modern Android phones.

@@ -91,7 +91,7 @@ object SillyTavernPresetCodec {
         rawJson: String,
         fileName: String? = null,
     ): Result<PresetImportPreview> = runCatching {
-        val rootElement = codecJson.parseToJsonElement(rawJson)
+        val rootElement = codecJson.parseToJsonElement(rawJson.removePrefix("\uFEFF"))
         val root = rootElement as? JsonObject
             ?: error("Preset file must be a JSON object.")
 
@@ -239,10 +239,22 @@ object SillyTavernPresetCodec {
         // 6. Extract any embedded SillyTavern regex scripts (`extensions.regex_scripts` or `regex_scripts`)
         val embeddedRegexes = SillyTavernRegexCodec.extractEmbeddedRegexes(root)
 
-        // 7. Preserve unrecognized root keys for lossless round-trip export
+        // 7. Preserve unrecognized root keys for lossless round-trip export, stripping
+        //    `regex_scripts` (already extracted into `preset.regexes` and reconstructed on export)
+        //    so large regex packs like Vexa (~485 KB) are never stored twice in DataStore.
         val preservedExtras = buildMap<String, JsonElement> {
             root.forEach { (key, value) ->
-                if (key !in KNOWN_ROOT_KEYS) {
+                if (key in KNOWN_ROOT_KEYS || key == "regex_scripts") return@forEach
+                if (key == "extensions" && value is JsonObject) {
+                    val withoutRegex = buildJsonObject {
+                        value.forEach { (extKey, extVal) ->
+                            if (extKey != "regex_scripts") put(extKey, extVal)
+                        }
+                    }
+                    if (withoutRegex.isNotEmpty()) {
+                        put(key, withoutRegex)
+                    }
+                } else {
                     put(key, value)
                 }
             }

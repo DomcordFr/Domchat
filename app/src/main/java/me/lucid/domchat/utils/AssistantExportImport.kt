@@ -1270,6 +1270,28 @@ object AssistantExportImport : KoinComponent {
                 emptyList()
             }
 
+            val embeddedRegexRules = me.lucid.domchat.utils.SillyTavernRegexCodec.extractEmbeddedRegexes(dataObj)
+                .ifEmpty { me.lucid.domchat.utils.SillyTavernRegexCodec.extractEmbeddedRegexes(currentObj) }
+            val importedAssistantRegexes = embeddedRegexRules.map { rule ->
+                val scopes = buildSet {
+                    if (me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_USER_INPUT in rule.placement || 0 in rule.placement) {
+                        add(me.lucid.domchat.data.model.AssistantAffectScope.USER)
+                    }
+                    if (me.lucid.domchat.data.model.PresetRegexRule.PLACEMENT_AI_OUTPUT in rule.placement || rule.placement.isEmpty()) {
+                        add(me.lucid.domchat.data.model.AssistantAffectScope.ASSISTANT)
+                    }
+                }.ifEmpty { setOf(me.lucid.domchat.data.model.AssistantAffectScope.ASSISTANT) }
+                me.lucid.domchat.data.model.AssistantRegex(
+                    id = runCatching { kotlin.uuid.Uuid.parse(rule.id) }.getOrElse { kotlin.uuid.Uuid.random() },
+                    name = rule.scriptName,
+                    enabled = rule.enabled,
+                    findRegex = rule.findRegex,
+                    replaceString = rule.replaceString,
+                    affectingScope = scopes,
+                    visualOnly = rule.markdownOnly,
+                )
+            }
+
             var assistant = Assistant(
                 name = name.ifBlank { "Imported Character" },
                 displayName = name.ifBlank { "Imported Character" },
@@ -1282,6 +1304,7 @@ object AssistantExportImport : KoinComponent {
                 characterVersion = characterVersion,
                 scenario = scenario.takeIf { it.isNotBlank() },
                 exampleDialogue = mesExample.takeIf { it.isNotBlank() },
+                regexes = importedAssistantRegexes,
                 tags = resolvedTagIds
             )
 

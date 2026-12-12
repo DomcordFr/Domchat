@@ -811,9 +811,9 @@ fun SettingChatsPage(
 
                                             if (conv.isFork) {
                                                 Surface(
-                                                    color = Color(0xFF64D2FF).copy(alpha = 0.12f),
+                                                    color = Color(0xFF000000),
                                                     shape = RoundedCornerShape(8.dp),
-                                                    border = BorderStroke(0.5.dp, Color(0xFF64D2FF).copy(alpha = 0.35f))
+                                                    border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle)
                                                 ) {
                                                     Text(
                                                         text = "Branch",
@@ -821,7 +821,7 @@ fun SettingChatsPage(
                                                             fontSize = 9.5.sp,
                                                             fontWeight = FontWeight.Medium
                                                         ),
-                                                        color = Color(0xFF64D2FF),
+                                                        color = Color.White,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }

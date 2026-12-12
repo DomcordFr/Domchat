@@ -91,6 +91,7 @@ import me.lucid.domchat.data.model.LiquidGlassMode
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import me.lucid.domchat.ui.theme.LocalDarkMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.modifier.fadeEdges
 import me.lucid.domchat.ui.theme.AppShapes
@@ -206,45 +207,24 @@ fun AssistantPickerSheet(
     val itemCardBg = domChatCardContainerColor()
     val isDark = LocalDarkMode.current
     val tagBorderBrush = LiquidGlassTokens.SpecularBorderSubtle
-    val tagIsFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
     val tagGlassFill = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.25f)
     val cardGlassFill = if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.18f)
 
     @Composable
-    fun tagGlassSurface(): Modifier = if (tagIsFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = RoundedCornerShape(20.dp),
-            borderWidth = 0.5.dp,
-            specularBrush = tagBorderBrush,
-            fillColor = tagGlassFill,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = RoundedCornerShape(20.dp),
-            borderWidth = 0.5.dp,
-            specularBrush = tagBorderBrush,
-            fillColor = tagGlassFill,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
-    }
+    fun tagGlassSurface(): Modifier = Modifier.adaptiveGlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        borderWidth = 0.5.dp,
+        specularBrush = tagBorderBrush,
+        fillColor = tagGlassFill,
+    )
 
     @Composable
-    fun cardGlassSurface(): Modifier = if (tagIsFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = RoundedCornerShape(16.dp),
-            borderWidth = 0.5.dp,
-            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = cardGlassFill,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = RoundedCornerShape(16.dp),
-            borderWidth = 0.5.dp,
-            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = cardGlassFill,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
-    }
+    fun cardGlassSurface(): Modifier = Modifier.adaptiveGlassSurface(
+        shape = RoundedCornerShape(16.dp),
+        borderWidth = 0.5.dp,
+        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+        fillColor = cardGlassFill,
+    )
 
     DomChatInWindowBottomSheet(
         visible = true,
@@ -455,7 +435,7 @@ fun AssistantPickerSheet(
                                     borderWidth = 0.5.dp,
                                     specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
                                     fillColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.20f),
-                                    glassMode = LiquidGlassMode.BALANCED_BLEND,
+                                    glassMode = settings.displaySetting.liquidGlassMode,
                                 )
                                 .clip(CircleShape)
                                 .clickable {

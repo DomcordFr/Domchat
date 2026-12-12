@@ -71,6 +71,7 @@ import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 import me.lucid.domchat.ui.modifier.fadeEdges
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import org.koin.compose.koinInject
@@ -82,23 +83,13 @@ private fun Modifier.chatPopoverGlass(
     isFrosted: Boolean,
     highlighted: Boolean = false,
     isFloatingControl: Boolean = false,
-): Modifier = if (isFrosted) {
-    this.frostedGlassSurface(
-        shape = shape,
-        borderWidth = if (highlighted) 1.dp else 0.5.dp,
-        specularBrush = if (highlighted) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
-        fillColor = Color.Transparent,
-    )
-} else {
-    this.liquidGlassSurface(
-        shape = shape,
-        borderWidth = if (highlighted) 1.dp else 0.5.dp,
-        specularBrush = if (highlighted) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
-        fillColor = Color.Transparent,
-        glassMode = LiquidGlassMode.BALANCED_BLEND,
-        isFloatingControl = isFloatingControl,
-    )
-}
+): Modifier = this.adaptiveGlassSurface(
+    shape = shape,
+    borderWidth = if (highlighted) 1.dp else 0.5.dp,
+    specularBrush = if (highlighted) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+    fillColor = Color.Transparent,
+    isFloatingControl = isFloatingControl,
+)
 
 /**
  * Liquid Glass chat popover for switching active presets and toggling

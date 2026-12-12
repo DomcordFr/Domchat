@@ -84,6 +84,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import me.lucid.domchat.ui.theme.liquidGlassBubbleSurface
 import me.lucid.domchat.ui.theme.frostedGlassBubbleSurface
 import me.lucid.domchat.data.datastore.InterfaceStyle
+import me.lucid.domchat.data.datastore.resolvedBubbleStyle
+import me.lucid.domchat.ui.theme.oledSurface
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -566,7 +568,13 @@ internal fun ActivityTimelinePanel(
             .then(
                 if (isTransparentStyle) {
                     Modifier
-                } else when (settings.displaySetting.bubbleInterfaceStyle) {
+                } else when (settings.displaySetting.resolvedBubbleStyle) {
+                    InterfaceStyle.OLED -> Modifier.oledSurface(
+                        shape = AppShapes.InputField,
+                        borderWidth = 0.5.dp,
+                        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+                        fillColor = Color(0xFF000000),
+                    )
                     InterfaceStyle.FROSTED -> Modifier.frostedGlassBubbleSurface(
                         shape = AppShapes.InputField,
                         borderWidth = 0.5.dp,

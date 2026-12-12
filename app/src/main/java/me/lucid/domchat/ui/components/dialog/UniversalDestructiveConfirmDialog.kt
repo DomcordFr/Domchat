@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.context.LocalSettings
 import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
@@ -294,23 +295,12 @@ fun ChatDestructiveConfirmDialog(
     if (!visible) return
 
     val dialogShape = RoundedCornerShape(20.dp)
-    val isFrosted = LocalSettings.current.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
-    val surfaceModifier: Modifier = if (isFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = dialogShape,
-            borderWidth = 0.5.dp,
-            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = Color.Transparent,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = dialogShape,
-            borderWidth = 0.5.dp,
-            specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = Color.Transparent,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
-    }
+    val surfaceModifier: Modifier = Modifier.adaptiveGlassSurface(
+        shape = dialogShape,
+        borderWidth = 0.5.dp,
+        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+        fillColor = Color.Transparent,
+    )
 
     val haptics = rememberPremiumHaptics()
     var isClosing by remember { mutableStateOf(false) }

@@ -305,27 +305,18 @@ object ContextBudgetCalculator {
         val toolDefinitionTokens = matchingRequestUsage?.toolDefinitionTokens ?: toolAccounting.second
 
         val activeChatPreset = settings.displaySetting.getActiveChatPreset(conversation.activeChatPresetId)
-        val systemPromptText = buildString {
-            append(assistant.systemPrompt)
-            activeChatPreset?.prompts
-                ?.filter { it.enabled && !it.marker && it.content.isNotBlank() }
-                ?.forEach { block ->
-                    appendLine()
-                    append(block.content)
-                }
-            if (assistant.learningMode) {
-                appendLine()
-                append(settings.learningModePrompt.ifEmpty { DEFAULT_LEARNING_MODE_PROMPT })
-            }
-            buildTimeAwarenessBlock(
+        val systemPromptText = buildAccountingSystemPromptText(
+            assistant = assistant,
+            settings = settings,
+            model = activeModel,
+            enabledPromptPresetIds = conversation.enabledPromptPresetIds,
+            activeChatPresetId = conversation.activeChatPresetId,
+            timeAwarenessBlock = buildTimeAwarenessBlock(
                 enabled = assistant.enableTimeAwareness,
                 fullMessages = rawMessages,
                 retainedMessages = messages,
-            )?.let { block ->
-                appendLine()
-                append(block)
-            }
-        }
+            ),
+        )
 
         val baseSmartInputBudget = if (smartActive) {
             smartInputBudget(activeModel, assistant.maxTokens)
@@ -457,6 +448,135 @@ object ContextBudgetCalculator {
                 imageCount = baseBreakdown.imageCount + pendingImages,
                 usedTokens = estimatedTotalTokens,
             )
+        }
+    }
+
+    /**
+     * Builds the system prompt + persona + scenario + example dialogue + preset text
+     * matching [GenerationHandler] so context circle accounting reflects every enabled block.
+     */
+    internal fun buildAccountingSystemPromptText(
+        assistant: Assistant,
+        settings: Settings,
+        model: Model,
+        enabledPromptPresetIds: Set<String>?,
+        activeChatPresetId: String?,
+        timeAwarenessBlock: String? = null,
+        includeChatPresetBlocks: Boolean = true,
+        includeAuthorsNote: Boolean = true,
+    ): String {
+        val activePersona = settings.displaySetting.getActivePersona()
+        val userName = activePersona.name.ifBlank { "User" }
+        val charName = assistant.name.ifBlank { "Character" }
+        val modelName = model.displayName.ifBlank { model.modelId }
+        val activeChatPreset = settings.displaySetting.getActiveChatPreset(activeChatPresetId)
+        val effectivePresetIds = enabledPromptPresetIds ?: settings.displaySetting.globalEnabledPromptPresetIds
+
+        return buildString {
+            if (assistant.systemPrompt.isNotBlank()) {
+                append(
+                    RoleplayPromptAssembler.evaluateMacros(
+                        text = assistant.systemPrompt,
+                        charName = charName,
+                        userName = userName,
+                        modelName = modelName,
+                    )
+                )
+            }
+            if (!assistant.scenario.isNullOrBlank()) {
+                appendLine()
+                appendLine("<Scenario>")
+                appendLine(
+                    RoleplayPromptAssembler.evaluateMacros(
+                        text = assistant.scenario!!,
+                        charName = charName,
+                        userName = userName,
+                        modelName = modelName,
+                    )
+                )
+                appendLine("</Scenario>")
+            }
+            if (!assistant.exampleDialogue.isNullOrBlank()) {
+                appendLine()
+                appendLine("<Example_Dialogues>")
+                appendLine(
+                    RoleplayPromptAssembler.evaluateMacros(
+                        text = assistant.exampleDialogue!!,
+                        charName = charName,
+                        userName = userName,
+                        modelName = modelName,
+                    )
+                )
+                appendLine("</Example_Dialogues>")
+            }
+            if (activePersona.description.isNotBlank() || activePersona.pronouns.isNotBlank()) {
+                appendLine()
+                appendLine("<UserPersona>")
+                appendLine("Name: $userName")
+                if (activePersona.pronouns.isNotBlank()) {
+                    appendLine("Pronouns: ${activePersona.pronouns}")
+                }
+                if (activePersona.description.isNotBlank()) {
+                    appendLine(
+                        RoleplayPromptAssembler.evaluateMacros(
+                            text = activePersona.description,
+                            charName = charName,
+                            userName = userName,
+                            modelName = modelName,
+                            userPronouns = activePersona.pronouns,
+                        )
+                    )
+                }
+                appendLine("</UserPersona>")
+            }
+            settings.displaySetting.promptPresets
+                .filter { effectivePresetIds.contains(it.id) && it.content.isNotBlank() }
+                .forEach { preset ->
+                    appendLine()
+                    appendLine("<!-- Prompt Preset: ${preset.name} -->")
+                    appendLine(
+                        RoleplayPromptAssembler.evaluateMacros(
+                            text = preset.content,
+                            charName = charName,
+                            userName = userName,
+                            modelName = modelName,
+                        )
+                    )
+                }
+            if (includeChatPresetBlocks) {
+                activeChatPreset?.prompts
+                    ?.filter { it.enabled && !it.marker && it.content.isNotBlank() }
+                    ?.forEach { block ->
+                        appendLine()
+                        append(
+                            RoleplayPromptAssembler.evaluateMacros(
+                                text = block.content,
+                                charName = charName,
+                                userName = userName,
+                                modelName = modelName,
+                            )
+                        )
+                    }
+            }
+            if (includeAuthorsNote && !assistant.authorsNote.isNullOrBlank()) {
+                appendLine()
+                append(
+                    RoleplayPromptAssembler.evaluateMacros(
+                        text = assistant.authorsNote!!,
+                        charName = charName,
+                        userName = userName,
+                        modelName = modelName,
+                    )
+                )
+            }
+            if (assistant.learningMode) {
+                appendLine()
+                append(settings.learningModePrompt.ifEmpty { DEFAULT_LEARNING_MODE_PROMPT })
+            }
+            if (!timeAwarenessBlock.isNullOrBlank()) {
+                appendLine()
+                append(timeAwarenessBlock)
+            }
         }
     }
 }

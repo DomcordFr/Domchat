@@ -215,6 +215,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var importPreview by remember { mutableStateOf<PresetImportPreview?>(null) }
+    var pendingSmartRegexImport by remember { mutableStateOf<Pair<String?, List<PresetRegexRule>>?>(null) }
     var editingBlock by remember { mutableStateOf<PresetPromptBlock?>(null) }
     var showAddBlockDialog by remember { mutableStateOf(false) }
     var regexImportTarget by remember { mutableStateOf("global") }
@@ -243,6 +244,17 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                     globalRegexes = updatedGlobalRegexes,
                 )
             )
+        )
+    }
+
+    fun persistPresetRegexes(targetPresetId: String, updatedRegexes: List<PresetRegexRule>) {
+        val now = System.currentTimeMillis()
+        draftPreset = draftPreset?.takeIf { it.id == targetPresetId }?.copy(regexes = updatedRegexes)
+        persistPresets(
+            updatedList = allPresets.map {
+                if (it.id == targetPresetId) it.copy(regexes = updatedRegexes, updatedAt = now) else it
+            },
+            newActiveId = normalizedDisplay.activeChatPresetId,
         )
     }
 
@@ -307,28 +319,107 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
         toaster.show("Deleted \"${target.name}\"", type = ToastType.Info)
     }
 
-    // SAF Import launcher (SillyTavern Preset .json)
+    // SAF Import launcher (supports single or multiple .json files and Tavo/ST .zip packs;
+    // auto-detects presets, standalone regex scripts, or a preset + regex pack selected together)
     val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
-                    } ?: uri.lastPathSegment
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Could not read selected file.")
-                    SillyTavernPresetCodec.parseSillyTavernPreset(raw, fileName).getOrThrow()
+                    val rawFiles = uris.map { uri ->
+                        val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                            val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+                        } ?: uri.lastPathSegment
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: error("Could not read ${fileName ?: "selected file"}.")
+                        fileName to bytes
+                    }.sortedWith(compareBy(SillyTavernRegexCodec.naturalFileNameComparator) { it.first.orEmpty() })
+
+                    val jsonEntries = mutableListOf<Pair<String?, String>>()
+                    for ((fileName, bytes) in rawFiles) {
+                        if (SillyTavernRegexCodec.isZipPayload(bytes, fileName)) {
+                            val extracted = SillyTavernRegexCodec.extractJsonEntriesFromZip(bytes)
+                            if (extracted.isEmpty()) {
+                                error("No .json files found inside ${fileName ?: "ZIP archive"}.")
+                            }
+                            extracted.forEach { (entryName, text) ->
+                                jsonEntries += entryName to text
+                            }
+                        } else {
+                            jsonEntries += fileName to bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                        }
+                    }
+
+                    var foundPreset: PresetImportPreview? = null
+                    val collectedRegexes = mutableListOf<PresetRegexRule>()
+                    var lastError: Throwable? = null
+
+                    for ((entryName, raw) in jsonEntries) {
+                        if (foundPreset == null) {
+                            val presetAttempt = SillyTavernPresetCodec.parseSillyTavernPreset(raw, entryName)
+                            if (presetAttempt.isSuccess) {
+                                foundPreset = presetAttempt.getOrThrow()
+                                continue
+                            } else {
+                                lastError = presetAttempt.exceptionOrNull()
+                            }
+                        }
+                        val regexAttempt = SillyTavernRegexCodec.parseSillyTavernRegexes(raw, entryName)
+                        if (regexAttempt.isSuccess) {
+                            collectedRegexes += regexAttempt.getOrThrow()
+                        } else if (lastError == null) {
+                            lastError = regexAttempt.exceptionOrNull()
+                        }
+                    }
+
+                    if (foundPreset != null) {
+                        val combinedPreset = if (collectedRegexes.isNotEmpty()) {
+                            val mergedRules = SillyTavernRegexCodec.mergeRegexRules(
+                                existing = foundPreset.preset.regexes,
+                                incoming = collectedRegexes,
+                            ).merged
+                            foundPreset.copy(preset = foundPreset.preset.copy(regexes = mergedRules))
+                        } else {
+                            foundPreset
+                        }
+                        Pair<PresetImportPreview?, Pair<String?, List<PresetRegexRule>>?>(combinedPreset, null)
+                    } else if (collectedRegexes.isNotEmpty()) {
+                        val deduped = SillyTavernRegexCodec.mergeRegexRules(emptyList(), collectedRegexes).merged
+                        val sourceLabel = if (rawFiles.size == 1) {
+                            rawFiles.first().first
+                        } else {
+                            "${rawFiles.size} files (${deduped.size} scripts)"
+                        }
+                        Pair(null, sourceLabel to deduped)
+                    } else {
+                        throw lastError ?: IllegalArgumentException("No SillyTavern/Tavo preset or regex scripts found.")
+                    }
                 }
             }
-            result.onSuccess { preview ->
-                haptics.perform(HapticPattern.Pop)
-                importPreview = preview
+            result.onSuccess { (preview, regexImport) ->
+                if (preview != null) {
+                    haptics.perform(HapticPattern.Pop)
+                    importPreview = preview
+                } else if (regexImport != null) {
+                    val (_, rules) = regexImport
+                    if (draftPreset == null) {
+                        val merge = SillyTavernRegexCodec.mergeRegexRules(globalRegexes, rules)
+                        persistGlobalRegexes(merge.merged)
+                        haptics.perform(HapticPattern.Success)
+                        toaster.show(
+                            SillyTavernRegexCodec.formatMergeToast("global", merge),
+                            type = ToastType.Success,
+                        )
+                    } else {
+                        haptics.perform(HapticPattern.Pop)
+                        pendingSmartRegexImport = regexImport
+                    }
+                }
             }.onFailure { err ->
-                toaster.show(err.message ?: "Failed to parse preset JSON", type = ToastType.Error)
+                toaster.show(err.message ?: "Failed to parse selected file(s)", type = ToastType.Error)
             }
         }
     }
@@ -356,36 +447,47 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
         }
     }
 
-    // SAF Import launcher (SillyTavern Regex .json)
+    // SAF Import launcher (SillyTavern Regex .json, Tavo .zip packs, or multiple .json files)
     val importRegexLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
-                    } ?: uri.lastPathSegment
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Could not read selected file.")
-                    SillyTavernRegexCodec.parseSillyTavernRegexes(raw, fileName).getOrThrow()
+                    val files = uris.map { uri ->
+                        val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                            val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+                        } ?: uri.lastPathSegment
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: error("Could not read ${fileName ?: "selected file"}.")
+                        fileName to bytes
+                    }
+                    SillyTavernRegexCodec.parseRegexesFromFiles(files).getOrThrow()
                 }
             }
             result.onSuccess { imported ->
                 val targetDraft = draftPreset
                 if (regexImportTarget == "preset" && targetDraft != null) {
-                    draftPreset = targetDraft.copy(regexes = targetDraft.regexes + imported)
+                    val merge = SillyTavernRegexCodec.mergeRegexRules(targetDraft.regexes, imported)
+                    persistPresetRegexes(targetDraft.id, merge.merged)
                     haptics.perform(HapticPattern.Success)
-                    toaster.show("Added ${imported.size} regex script(s) to preset", type = ToastType.Success)
+                    toaster.show(
+                        SillyTavernRegexCodec.formatMergeToast("preset", merge),
+                        type = ToastType.Success,
+                    )
                 } else {
-                    persistGlobalRegexes(globalRegexes + imported)
+                    val merge = SillyTavernRegexCodec.mergeRegexRules(globalRegexes, imported)
+                    persistGlobalRegexes(merge.merged)
                     haptics.perform(HapticPattern.Success)
-                    toaster.show("Imported ${imported.size} global regex script(s)", type = ToastType.Success)
+                    toaster.show(
+                        SillyTavernRegexCodec.formatMergeToast("global", merge),
+                        type = ToastType.Success,
+                    )
                 }
             }.onFailure { err ->
-                toaster.show(err.message ?: "Failed to parse regex JSON", type = ToastType.Error)
+                toaster.show(err.message ?: "Failed to parse regex file(s)", type = ToastType.Error)
             }
         }
     }
@@ -513,67 +615,6 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                             translationY = headerOffsetPx
                         },
                 ) {
-            // Dirty-state save bar
-            AnimatedVisibility(
-                visible = isDirty,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = PureBlack,
-                    border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderBrush),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 6.dp, bottom = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
-                        ) {
-                            Text(
-                                text = "Unsaved edits",
-                                fontSize = 12.5.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = draftPreset?.name.orEmpty(),
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                color = Color.White.copy(alpha = 0.58f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SettingActionButton(
-                                text = "Save As",
-                                primary = false,
-                                onClick = {
-                                    newPresetIsSaveAs = true
-                                    showNewPresetDialog = true
-                                },
-                            )
-                            SettingActionButton(
-                                text = "Save",
-                                primary = true,
-                                onClick = { saveDraft() },
-                            )
-                        }
-                    }
-                }
-            }
-
             // Active Preset unified black glassy SettingsGroup (flashes specular green on save!)
             Spacer(Modifier.height(10.dp))
             Box(
@@ -771,7 +812,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                             color = Color.White,
                         )
                         Text(
-                            text = "Import ST .json or create",
+                            text = "Import .json, .zip, or create",
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp,
                             color = Color.White.copy(alpha = 0.56f),
@@ -786,7 +827,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                             primary = false,
                             onClick = {
                                 haptics.perform(HapticPattern.Pop)
-                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                importLauncher.launch(arrayOf("*/*"))
                             },
                         )
                         SettingActionButton(
@@ -916,7 +957,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                             color = Color.White,
                                         )
                                         Text(
-                                            text = "Save custom writing instructions, override samplers, or import community SillyTavern presets in one tap.",
+                                            text = "Import any SillyTavern or Tavo preset .json (bundled regexes auto-import) or a regex .json / .zip pack in one tap.",
                                             fontSize = 12.5.sp,
                                             lineHeight = 16.5.sp,
                                             color = Color.White.copy(alpha = 0.62f),
@@ -939,14 +980,14 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                             },
                                         )
                                         PresetStarterCard(
-                                            title = "Import ST .json",
-                                            subtitle = "SillyTavern format",
+                                            title = "Import .json / .zip",
+                                            subtitle = "ST & Tavo formats",
                                             icon = Icons.Rounded.FileDownload,
                                             highlighted = false,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
                                                 haptics.perform(HapticPattern.Pop)
-                                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                importLauncher.launch(arrayOf("*/*"))
                                             },
                                         )
                                     }
@@ -962,7 +1003,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                     onImport = {
                                         haptics.perform(HapticPattern.Pop)
                                         regexImportTarget = "global"
-                                        importRegexLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        importRegexLauncher.launch(arrayOf("*/*"))
                                     },
                                     onAdd = {
                                         haptics.perform(HapticPattern.Pop)
@@ -982,7 +1023,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                         if (globalRegexes.isEmpty()) {
                             item(key = "default_global_regex_empty") {
                                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    RegexEmptyCard("Import SillyTavern regex scripts (Vexa, Sola V5, FF) to style dialogue, hide thoughts, or render pop-down cards across all chats.")
+                                    RegexEmptyCard("Import SillyTavern .json, Tavo .zip packs, or multiple .json regex files (Vexa, Sola V5, FF) to style dialogue, hide thoughts, or render cards across all chats.")
                                 }
                             }
                         } else {
@@ -1009,6 +1050,67 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                     BottomFadeChin(modifier = Modifier.align(Alignment.BottomCenter))
                 }
             } else {
+                // Sticky dirty-state save bar stays reachable across all tabs regardless of scroll
+                AnimatedVisibility(
+                    visible = isDirty,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PureBlack,
+                        border = BorderStroke(0.5.dp, LiquidGlassTokens.SpecularBorderBrush),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 6.dp, bottom = 2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = "Unsaved edits",
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = currentDraft.name,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SettingActionButton(
+                                    text = "Save As",
+                                    primary = false,
+                                    onClick = {
+                                        newPresetIsSaveAs = true
+                                        showNewPresetDialog = true
+                                    },
+                                )
+                                SettingActionButton(
+                                    text = "Save",
+                                    primary = true,
+                                    onClick = { saveDraft() },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Sticky 4-tab bar with gliding Liquid Glass pill thumb, never faded out!
                 val tabs = remember { listOf("Prompts", "Regexes", "Samplers", "Export") }
                 Box(
@@ -1123,7 +1225,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                             onImport = {
                                                 haptics.perform(HapticPattern.Pop)
                                                 regexImportTarget = "preset"
-                                                importRegexLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                importRegexLauncher.launch(arrayOf("*/*"))
                                             },
                                             onAdd = {
                                                 haptics.perform(HapticPattern.Pop)
@@ -1142,7 +1244,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
 
                                     if (currentDraft.regexes.isEmpty()) {
                                         item(key = "preset_regex_empty") {
-                                            RegexEmptyCard("No regex scripts attached to this preset. Import a SillyTavern Regex .json or tap Add.")
+                                            RegexEmptyCard("No regex scripts attached to this preset. Import a .json, Tavo .zip pack, or multiple .json files, or tap Add.")
                                         }
                                     } else {
                                         items(
@@ -1153,10 +1255,11 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                                 rule = rule,
                                                 scopeBadge = "Preset",
                                                 onToggle = { enabled ->
-                                                    draftPreset = currentDraft.copy(
-                                                        regexes = currentDraft.regexes.map {
+                                                    persistPresetRegexes(
+                                                        targetPresetId = currentDraft.id,
+                                                        updatedRegexes = currentDraft.regexes.map {
                                                             if (it.id == rule.id) it.copy(enabled = enabled) else it
-                                                        }
+                                                        },
                                                     )
                                                 },
                                                 onClick = {
@@ -1175,7 +1278,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                                             onImport = {
                                                 haptics.perform(HapticPattern.Pop)
                                                 regexImportTarget = "global"
-                                                importRegexLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                importRegexLauncher.launch(arrayOf("*/*"))
                                             },
                                             onAdd = {
                                                 haptics.perform(HapticPattern.Pop)
@@ -1307,7 +1410,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                         SummaryStatRow("Prompt Order", if (preview.matchedPromptOrder) "Matched" else "Default order")
                         SummaryStatRow("Depth Injections", "${preview.depthInjectionCount}")
                         if (preview.preset.regexes.isNotEmpty()) {
-                            SummaryStatRow("Regex Scripts", "${preview.preset.regexes.size}")
+                            SummaryStatRow("Regex Scripts", "${preview.preset.regexes.size} bundled (auto-enabled)")
                         }
                         SummaryStatRow(
                             "Samplers",
@@ -1319,6 +1422,14 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                         )
                     }
                 }
+                if (preview.preset.regexes.isNotEmpty()) {
+                    Text(
+                        text = "${preview.preset.regexes.size} bundled regex scripts are included in this preset automatically—no separate regex upload needed.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                }
                 if (preview.warnings.isNotEmpty()) {
                     Text(
                         text = preview.warnings.joinToString("\n"),
@@ -1328,6 +1439,62 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+        }
+    }
+
+    // POPUP 2b: Auto-detected Standalone Regex JSON Destination Chooser
+    pendingSmartRegexImport?.let { (fileName, rules) ->
+        val activeTarget = draftPreset
+        PresetGlassDialog(
+            title = "Import Regex Scripts",
+            subtitle = fileName ?: "${rules.size} SillyTavern regex script(s)",
+            onDismiss = { pendingSmartRegexImport = null },
+            footer = {
+                SettingActionButton("Cancel", primary = false, onClick = { pendingSmartRegexImport = null })
+                SettingActionButton(
+                    text = "Global Regexes",
+                    primary = activeTarget == null,
+                    onClick = {
+                        val merge = SillyTavernRegexCodec.mergeRegexRules(globalRegexes, rules)
+                        persistGlobalRegexes(merge.merged)
+                        selectedTab = 1
+                        pendingSmartRegexImport = null
+                        haptics.perform(HapticPattern.Success)
+                        toaster.show(
+                            SillyTavernRegexCodec.formatMergeToast("global", merge),
+                            type = ToastType.Success,
+                        )
+                    },
+                )
+                if (activeTarget != null) {
+                    SettingActionButton(
+                        text = "Add to Preset",
+                        primary = true,
+                        onClick = {
+                            val merge = SillyTavernRegexCodec.mergeRegexRules(activeTarget.regexes, rules)
+                            persistPresetRegexes(activeTarget.id, merge.merged)
+                            selectedTab = 1
+                            pendingSmartRegexImport = null
+                            haptics.perform(HapticPattern.Success)
+                            toaster.show(
+                                SillyTavernRegexCodec.formatMergeToast("preset", merge),
+                                type = ToastType.Success,
+                            )
+                        },
+                    )
+                }
+            },
+        ) {
+            Text(
+                text = if (activeTarget != null) {
+                    "Detected ${rules.size} SillyTavern regex script(s). Add them to \"${activeTarget.name}\" or import them globally across all presets?"
+                } else {
+                    "Detected ${rules.size} SillyTavern regex script(s)."
+                },
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = Color.White.copy(alpha = 0.78f),
+            )
         }
     }
 
@@ -1602,7 +1769,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                     val cur = draftPreset
                     if (cur != null) {
                         val updated = if (isCreating) cur.regexes + savedRule else cur.regexes.map { if (it.id == savedRule.id) savedRule else it }
-                        draftPreset = cur.copy(regexes = updated)
+                        persistPresetRegexes(cur.id, updated)
                     }
                 } else {
                     val updated = if (isCreating) globalRegexes + savedRule else globalRegexes.map { if (it.id == savedRule.id) savedRule else it }
@@ -1625,7 +1792,7 @@ fun SettingPresetsPage(vm: SettingVM = koinViewModel()) {
                     if (scopeKey == "preset") {
                         val cur = draftPreset
                         if (cur != null) {
-                            draftPreset = cur.copy(regexes = cur.regexes.filterNot { it.id == initialRule.id })
+                            persistPresetRegexes(cur.id, cur.regexes.filterNot { it.id == initialRule.id })
                         }
                     } else {
                         persistGlobalRegexes(globalRegexes.filterNot { it.id == initialRule.id })
@@ -2774,10 +2941,15 @@ private fun RegexRuleEditorDialog(
     var markdownOnly by remember(rule.id) { mutableStateOf(rule.markdownOnly) }
     var promptOnly by remember(rule.id) { mutableStateOf(rule.promptOnly) }
     var runOnEdit by remember(rule.id) { mutableStateOf(rule.runOnEdit) }
+    var substituteRegex by remember(rule.id) { mutableIntStateOf(rule.substituteRegex.coerceIn(0, 2)) }
     var minDepthText by remember(rule.id) { mutableStateOf(rule.minDepth?.toString().orEmpty()) }
     var maxDepthText by remember(rule.id) { mutableStateOf(rule.maxDepth?.toString().orEmpty()) }
     var trimStringsText by remember(rule.id) { mutableStateOf(rule.trimStrings.joinToString("\n")) }
-    var showAdvanced by remember(rule.id) { mutableStateOf(rule.minDepth != null || rule.maxDepth != null || rule.trimStrings.isNotEmpty()) }
+    var showAdvanced by remember(rule.id) {
+        mutableStateOf(
+            rule.minDepth != null || rule.maxDepth != null || rule.trimStrings.isNotEmpty() || rule.substituteRegex != 0
+        )
+    }
 
     val regexError = remember(findRegex) {
         SillyTavernRegexCodec.validateFindRegex(findRegex)
@@ -2791,6 +2963,7 @@ private fun RegexRuleEditorDialog(
         markdownOnly = markdownOnly,
         promptOnly = promptOnly,
         runOnEdit = runOnEdit,
+        substituteRegex = substituteRegex.coerceIn(0, 2),
         minDepth = minDepthText.trim().toIntOrNull(),
         maxDepth = maxDepthText.trim().toIntOrNull(),
         trimStrings = trimStringsText.lines().filter { it.isNotEmpty() },
@@ -2836,8 +3009,14 @@ private fun RegexRuleEditorDialog(
             SettingActionButton("Cancel", primary = false, onClick = onDismiss)
             SettingActionButton(
                 text = if (isCreating) "Add Rule" else "Save",
-                primary = true,
-                onClick = { onSave(buildCurrentRule()) },
+                primary = regexError == null,
+                onClick = {
+                    if (regexError != null) {
+                        haptics.perform(HapticPattern.Error)
+                    } else {
+                        onSave(buildCurrentRule())
+                    }
+                },
             )
         },
     ) {
@@ -2934,6 +3113,7 @@ private fun RegexRuleEditorDialog(
                     listOf(
                         PresetRegexRule.PLACEMENT_AI_OUTPUT to "AI Output",
                         PresetRegexRule.PLACEMENT_USER_INPUT to "User Input",
+                        PresetRegexRule.PLACEMENT_WORLD_INFO to "World Info",
                         PresetRegexRule.PLACEMENT_REASONING to "Reasoning",
                     ).forEach { (code, label) ->
                         val selected = code in placements || (code == PresetRegexRule.PLACEMENT_USER_INPUT && 0 in placements)
@@ -2980,6 +3160,18 @@ private fun RegexRuleEditorDialog(
                         },
                     )
                 }
+                val modeSummary = when {
+                    markdownOnly && promptOnly -> "Visual display + outgoing prompt (saved message untouched)."
+                    markdownOnly -> "Visual display only (preserves raw saved message)."
+                    promptOnly -> "Outgoing LLM prompt only (hidden from saved chat)."
+                    else -> "Permanent edit on newly sent/generated messages."
+                }
+                Text(
+                    text = modeSummary,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = Color.White.copy(alpha = 0.50f),
+                )
             }
 
             Surface(
@@ -3053,6 +3245,24 @@ private fun RegexRuleEditorDialog(
                         shape = SettingFieldShape,
                         colors = appFieldColors(),
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Substitute Macros in Pattern", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.65f))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(0 to "Don't Substitute", 1 to "Raw", 2 to "Regex-Escaped").forEach { (mode, label) ->
+                                SettingActionButton(
+                                    text = label,
+                                    primary = substituteRegex == mode,
+                                    onClick = {
+                                        haptics.perform(HapticPattern.Pop)
+                                        substituteRegex = mode
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3522,7 +3732,7 @@ private fun RegexSectionHeaderRow(
                     }
                 }
             }
-            SettingActionButton(text = "Import ST", primary = false, onClick = onImport)
+            SettingActionButton(text = "Import", primary = false, onClick = onImport)
             SettingActionButton(text = "Add", icon = Icons.Rounded.Add, primary = true, onClick = onAdd)
         }
     }

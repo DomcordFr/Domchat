@@ -1,5 +1,6 @@
 package me.lucid.domchat.utils
 
+import me.lucid.domchat.data.ai.RoleplayPromptAssembler
 import me.lucid.domchat.data.model.PresetRegexRule
 import me.lucid.domchat.ui.components.richtext.RichHtmlDetector
 import org.junit.Assert.assertEquals
@@ -181,5 +182,70 @@ class SillyTavernRegexCodecTest {
         // Validation check
         assertNull(SillyTavernRegexCodec.validateFindRegex("/hello\\s+world/gi"))
         assertNotNull(SillyTavernRegexCodec.validateFindRegex("/[unclosed/g"))
+    }
+
+    @Test
+    fun testJsEmptyNegatedCharClassNormalization() {
+        val vexaThinkRule = PresetRegexRule(
+            scriptName = "Vexa Strip Think With JS Negated Empty Class",
+            findRegex = """/<thought>[^]*?<\/thought>/gi""",
+            replaceString = "",
+            placement = listOf(PresetRegexRule.PLACEMENT_AI_OUTPUT),
+            markdownOnly = true,
+        )
+        assertNull(SillyTavernRegexCodec.validateFindRegex(vexaThinkRule.findRegex))
+        val input = "<thought>line1\nline2</thought>\nVisible reply."
+        val out = SillyTavernRegexCodec.applyRegexRules(
+            text = input,
+            rules = listOf(vexaThinkRule),
+            targetPlacement = PresetRegexRule.PLACEMENT_AI_OUTPUT,
+            stage = RegexApplyStage.DISPLAY,
+        )
+        assertEquals("\nVisible reply.", out)
+    }
+
+    @Test
+    fun testVexaLookbehindQuantifiersAndGlobalVarRandomReplacement() {
+        RoleplayPromptAssembler.evaluatePresetMacros(
+            text = "{{setglobalvar::frankenSIM.mainTheme::Sola}}",
+            ctx = RoleplayPromptAssembler.PresetMacroContext(charName = "Vexa", userName = "Alex"),
+        )
+        val chekhovRule = PresetRegexRule(
+            scriptName = "Chekhov - Clear Fired (depth 0)",
+            findRegex = """/<bullet>(?<=<state:chekhov>(?:(?!<\/state:chekhov>)[\s\S])*<fired>(?:(?!<\/fired>)[\s\S])*<bullet>)[^<]*<\/bullet>(?=(?:(?!<\/state:chekhov>)[\s\S])*<\/fired>)/gi""",
+            replaceString = "",
+            placement = listOf(PresetRegexRule.PLACEMENT_AI_OUTPUT),
+            markdownOnly = true,
+            minDepth = 0,
+            maxDepth = 0,
+        )
+        assertNull(SillyTavernRegexCodec.validateFindRegex(chekhovRule.findRegex))
+        val stateXml = "<state:chekhov><fired><bullet>Old clue</bullet></fired></state:chekhov>"
+        assertEquals(
+            "<state:chekhov><fired></fired></state:chekhov>",
+            SillyTavernRegexCodec.applyRegexRules(
+                text = stateXml,
+                rules = listOf(chekhovRule),
+                targetPlacement = PresetRegexRule.PLACEMENT_AI_OUTPUT,
+                stage = RegexApplyStage.DISPLAY,
+                depth = 0,
+            ),
+        )
+
+        val navRule = PresetRegexRule(
+            scriptName = "Vexa Theme & Double-Colon Random",
+            findRegex = "/<theme\\/>/g",
+            replaceString = "theme={{getglobalvar::frankenSIM.mainTheme}}:hex={{random::0::1::a::f}}",
+            placement = listOf(PresetRegexRule.PLACEMENT_AI_OUTPUT),
+            markdownOnly = true,
+        )
+        val themed = SillyTavernRegexCodec.applyRegexRules(
+            text = "<theme/>",
+            rules = listOf(navRule),
+            targetPlacement = PresetRegexRule.PLACEMENT_AI_OUTPUT,
+            stage = RegexApplyStage.DISPLAY,
+        )
+        assertTrue(themed.startsWith("theme=Sola:hex="))
+        assertTrue(themed.last() in setOf('0', '1', 'a', 'f'))
     }
 }

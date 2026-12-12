@@ -235,4 +235,74 @@ class RoleplayPromptAssemblerTest {
         assertTrue(single[0].toContentText().contains("Sys 1"))
         assertTrue(single[0].toContentText().contains("Hello"))
     }
+
+    @Test
+    fun testPresetVariablesPropagateIntoDepthBlocksAndIncDecVars() {
+        val preset = ChatPreset(
+            name = "Vexa Style Toggle Propagation",
+            prompts = listOf(
+                PresetPromptBlock(
+                    identifier = "cfg",
+                    name = "Config",
+                    role = PresetBlockRole.SYSTEM,
+                    content = "{{setvar::hud_mode::compact}}Header {{incvar::step}} {{incvar::step}} {{decvar::step}}",
+                    enabled = true,
+                ),
+                PresetPromptBlock(
+                    identifier = StandardPresetMarkers.CHAT_HISTORY,
+                    name = "Chat History",
+                    marker = true,
+                    systemPrompt = true,
+                    enabled = true,
+                ),
+                PresetPromptBlock(
+                    identifier = "depth_check",
+                    name = "Depth Reader",
+                    role = PresetBlockRole.SYSTEM,
+                    content = "HUD={{getvar::hud_mode}}",
+                    enabled = true,
+                    injectionPosition = PresetBlockPosition.IN_CHAT_DEPTH,
+                    injectionDepth = 0,
+                ),
+            ),
+            formatting = PresetFormattingConfig(
+                postProcessing = PromptPostProcessingMode.NONE,
+            ),
+        )
+
+        val compiled = RoleplayPromptAssembler.compilePresetMessages(
+            RoleplayPromptAssembler.PresetCompilationInput(
+                preset = preset,
+                macroContext = RoleplayPromptAssembler.PresetMacroContext(
+                    charName = "Vexa",
+                    userName = "Alex",
+                ),
+                historyMessages = listOf(UIMessage.user("Hello")),
+            )
+        )
+
+        assertEquals(
+            listOf("Header 1 2 1", "Hello", "HUD=compact"),
+            compiled.map { it.toContentText() },
+        )
+    }
+
+    @Test
+    fun testVexaNestedNoopSetVarRollAndDoubleColonRandom() {
+        val ctx = RoleplayPromptAssembler.PresetMacroContext(
+            charName = "Vexa",
+            userName = "Alex",
+        )
+        val evaluated = RoleplayPromptAssembler.evaluatePresetMacros(
+            text = "{{// Vexa comment}}{{setvar::bondsTemplate::{{noop}}}}{{setvar::userTrack::Watch {{user}}}}{{getvar::bondsTemplate}}|{{getvar::userTrack}}|{{random::0::1::a::f}}|{{roll::1d20}}|{{noop}}",
+            ctx = ctx,
+        )
+        val parts = evaluated.split("|")
+        assertEquals(5, parts.size)
+        assertEquals("", parts[0])
+        assertEquals("Watch Alex", parts[1])
+        assertTrue(parts[2] in setOf("0", "1", "a", "f"))
+        assertTrue((parts[3].toIntOrNull() ?: 0) in 1..20)
+        assertEquals("", parts[4])
+    }
 }

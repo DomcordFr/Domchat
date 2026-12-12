@@ -898,6 +898,8 @@ private fun SharedTransitionScope.ChatListNormal(
                                 model = group.lastNode.currentMessage.modelId?.let(modelById::get),
                                 assistant = assistant,
                                 loading = loading && isLastTurn,
+                                conversationActiveChatPresetId = conversation.activeChatPresetId,
+                                turnDepth = (displayGroups.lastIndex - index).coerceAtLeast(0),
                                 onRegenerate = onRegenerateNode,
                                 onEdit = onEditNode,
                                 onFork = onForkNode,
@@ -1216,6 +1218,9 @@ private fun BoxScope.MessageJumper(
             modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val oledBorder = if (me.lucid.domchat.ui.context.LocalDisplaySetting.current.liquidGlassMode == me.lucid.domchat.data.model.LiquidGlassMode.OLED) {
+                androidx.compose.foundation.BorderStroke(0.5.dp, me.lucid.domchat.ui.theme.LiquidGlassTokens.SpecularBorderSubtle)
+            } else null
             Surface(
                 onClick = {
                     scope.launch {
@@ -1223,7 +1228,8 @@ private fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
-                tonalElevation = 4.dp,
+                tonalElevation = if (oledBorder != null) 0.dp else 4.dp,
+                border = oledBorder,
                 color = blurredContainerColor(
                     MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)
                 ),
@@ -1250,7 +1256,8 @@ private fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
-                tonalElevation = 4.dp,
+                tonalElevation = if (oledBorder != null) 0.dp else 4.dp,
+                border = oledBorder,
                 color = blurredContainerColor(
                     MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)
                 ),
@@ -1273,6 +1280,7 @@ private fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
+                border = oledBorder,
                 color = blurredContainerColor(
                     MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)
                 ),
@@ -1295,6 +1303,7 @@ private fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
+                border = oledBorder,
                 color = blurredContainerColor(
                     MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)
                 ),

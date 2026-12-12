@@ -956,6 +956,20 @@ class ChatService(
         }
     }
 
+    // Pre-seed a brand-new conversation's assistant synchronously (e.g. cold start generic assistant)
+    fun preseedConversationAssistant(conversationId: Uuid, assistantId: Uuid) {
+        val state = getOrCreateConversationState(conversationId) {
+            Conversation.ofId(
+                id = conversationId,
+                assistantId = assistantId,
+            )
+        }
+        val current = state.value
+        if (current.messageNodes.isEmpty() && current.assistantId != assistantId) {
+            state.value = current.copy(assistantId = assistantId)
+        }
+    }
+
     // 获取对话的StateFlow
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> {
         val settings = settingsStore.settingsFlow.value

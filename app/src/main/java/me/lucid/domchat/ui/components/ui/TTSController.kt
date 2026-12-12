@@ -66,6 +66,7 @@ import me.lucid.domchat.ui.hooks.CustomTtsState
 import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
 import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.modifier.domChatBlurEffect
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
@@ -113,24 +114,12 @@ fun TTSController() {
 
     val sheetBg = if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.30f)
     val glassBorderBrush = LiquidGlassTokens.SpecularBorderSubtle
-    val isFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
-    val surfaceModifier = if (isFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = CircleShape,
-            borderWidth = 0.5.dp,
-            specularBrush = glassBorderBrush,
-            fillColor = sheetBg,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = CircleShape,
-            borderWidth = 0.5.dp,
-            specularBrush = glassBorderBrush,
-            fillColor = sheetBg,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-            isFloatingControl = false,
-        )
-    }
+    val surfaceModifier = Modifier.adaptiveGlassSurface(
+        shape = CircleShape,
+        borderWidth = 0.5.dp,
+        specularBrush = glassBorderBrush,
+        fillColor = sheetBg,
+    )
 
     Box(
         modifier = Modifier

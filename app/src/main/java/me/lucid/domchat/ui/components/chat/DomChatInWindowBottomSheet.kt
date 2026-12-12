@@ -79,7 +79,8 @@ import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.liquidInteractiveGlass
 import me.lucid.domchat.ui.theme.liquidGlassBorderBrush
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
-import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.data.datastore.isUiLiquidGlass
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 
 /**
  * Unified sleek drag handle pill for all bottom sheets and popovers across DomChat.
@@ -204,7 +205,6 @@ fun DomChatSearchBar(
     )
 
     val settings = LocalSettings.current
-    val isLiquidGlass = settings.displaySetting.liquidGlassMode != LiquidGlassMode.SOFT_FROSTED
 
     BasicTextField(
         value = value,
@@ -212,21 +212,11 @@ fun DomChatSearchBar(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .then(
-                if (isLiquidGlass) {
-                    Modifier.liquidGlassSurface(
-                        shape = AppShapes.SearchField,
-                        borderWidth = 0.5.dp,
-                        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                        isFloatingControl = true
-                    )
-                } else {
-                    Modifier.frostedGlassSurface(
-                        shape = AppShapes.SearchField,
-                        borderWidth = 0.5.dp,
-                        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                    )
-                }
+            .adaptiveGlassSurface(
+                shape = AppShapes.SearchField,
+                borderWidth = 0.5.dp,
+                specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+                isFloatingControl = true,
             ),
         enabled = true,
         readOnly = false,
@@ -310,11 +300,13 @@ fun DomChatInWindowBottomSheet(
 ) {
     if (!visible) return
 
-    ApplyDialogWindowBlur()
+    val settings = LocalSettings.current
+    if (settings.displaySetting.isUiLiquidGlass) {
+        ApplyDialogWindowBlur()
+    }
 
     val scope = rememberCoroutineScope()
     val motionPolicy = me.lucid.domchat.ui.motion.LocalMotionPolicy.current
-    val settings = LocalSettings.current
     val borderBrush = liquidGlassBorderBrush()
     val maxSheetHeight = maxHeight
 
@@ -326,23 +318,12 @@ fun DomChatInWindowBottomSheet(
             .border(0.5.dp, LiquidGlassTokens.SpecularBorderSubtle, shape)
     } else {
         val sheetFillColor = domChatSheetContainerColor()
-        // Liquid glass in BALANCED_BLEND, frosted glass in SOFT_FROSTED.
-        if (settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED) {
-            Modifier.frostedGlassSurface(
-                shape = shape,
-                borderWidth = 0.5.dp,
-                specularBrush = borderBrush,
-                fillColor = sheetFillColor,
-            )
-        } else {
-            Modifier.liquidGlassSurface(
-                shape = shape,
-                borderWidth = 0.5.dp,
-                specularBrush = borderBrush,
-                fillColor = sheetFillColor,
-                glassMode = LiquidGlassMode.BALANCED_BLEND,
-            )
-        }
+        Modifier.adaptiveGlassSurface(
+            shape = shape,
+            borderWidth = 0.5.dp,
+            specularBrush = borderBrush,
+            fillColor = sheetFillColor,
+        )
     }
 
     val density = androidx.compose.ui.platform.LocalDensity.current

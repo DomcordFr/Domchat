@@ -381,6 +381,24 @@ class RouteActivity : ComponentActivity() {
             )
             lastNavigatedChatId = (initialChatScreen as? Screen.Chat)?.id
 
+            val shouldStartFreshDefaultChat = restoredChatId == null &&
+                intentConversationId.isNullOrBlank() &&
+                intentAssistantId.isNullOrBlank() &&
+                spontaneousNotification == null &&
+                readBooleanPreference("create_new_conversation_on_start", true)
+
+            if (shouldStartFreshDefaultChat) {
+                // Synchronously bind frame 1 + initial conversation to the generic default assistant
+                // before setContent mounts ChatVM, avoiding the async DataStore race with the prior character.
+                settingsStore.primeColdStartDefaultAssistant()
+                (initialChatScreen as? Screen.Chat)?.id?.toUuidOrNull()?.let { freshChatId ->
+                    chatService.preseedConversationAssistant(
+                        conversationId = freshChatId,
+                        assistantId = me.lucid.domchat.data.datastore.DEFAULT_ASSISTANT_ID,
+                    )
+                }
+            }
+
             lifecycleScope.launch {
                 // A conversation hand-off from the assistant overlay must select its
                 // character before ChatVM initializes. This also covers the short window
@@ -390,8 +408,8 @@ class RouteActivity : ComponentActivity() {
                         settingsStore.updateAssistant(assistantId)
                         settingsStore.markAssistantUsed(assistantId)
                     }
-                } else if (restoredChatId == null && spontaneousNotification == null && readBooleanPreference("create_new_conversation_on_start", true)) {
-                    // Reset to default blank assistant when starting a new conversation on app restart
+                } else if (shouldStartFreshDefaultChat) {
+                    // Persist reset to default blank assistant when starting a new conversation on app cold start
                     settingsStore.updateAssistant(me.lucid.domchat.data.datastore.DEFAULT_ASSISTANT_ID)
                 }
                 if (spontaneousNotification != null) {

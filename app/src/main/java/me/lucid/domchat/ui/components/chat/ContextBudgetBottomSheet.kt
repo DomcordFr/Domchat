@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import me.lucid.domchat.data.datastore.Settings
 import me.lucid.domchat.data.model.ContextBudgetConfig
 import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
 import me.lucid.domchat.ui.theme.LocalDarkMode
 import me.lucid.domchat.ui.theme.frostedGlassSurface
@@ -137,24 +138,13 @@ fun ContextBudgetBottomSheet(
 
     val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val borderBrush = LiquidGlassTokens.SpecularBorderSubtle
-    val isFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
     @Composable
-    fun glassCard(shape: Shape): Modifier = if (isFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = shape,
-            borderWidth = 0.5.dp,
-            specularBrush = borderBrush,
-            fillColor = Color.Transparent,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = shape,
-            borderWidth = 0.5.dp,
-            specularBrush = borderBrush,
-            fillColor = Color.Transparent,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
-    }
+    fun glassCard(shape: Shape): Modifier = Modifier.adaptiveGlassSurface(
+        shape = shape,
+        borderWidth = 0.5.dp,
+        specularBrush = borderBrush,
+        fillColor = Color.Transparent,
+    )
 
     DomChatInWindowBottomSheet(
         visible = true,

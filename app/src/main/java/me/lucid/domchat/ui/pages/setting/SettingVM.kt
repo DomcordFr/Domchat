@@ -76,6 +76,12 @@ class SettingVM(
         }
     }
 
+    fun updateDisplaySetting(transform: (me.lucid.domchat.data.datastore.DisplaySetting) -> me.lucid.domchat.data.datastore.DisplaySetting) {
+        viewModelScope.launch {
+            settingsStore.updateDisplaySetting(transform)
+        }
+    }
+
     fun updateSettings(
         newSettings: Settings,
         afterPersist: (() -> Unit)? = null,

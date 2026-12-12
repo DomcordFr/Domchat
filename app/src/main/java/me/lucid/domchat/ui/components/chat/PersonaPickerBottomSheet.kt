@@ -96,6 +96,7 @@ import me.lucid.domchat.data.model.LiquidGlassMode
 import me.lucid.domchat.ui.theme.AppShapes
 import me.lucid.domchat.ui.theme.LocalDarkMode
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import org.koin.compose.koinInject
@@ -115,24 +116,13 @@ fun PersonaPickerBottomSheet(
     val navController = LocalNavController.current
     val toaster = LocalToaster.current
 
-    val personaIsFrosted = settings.displaySetting.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
     @Composable
-    fun personaGlassCard(shape: Shape, isActive: Boolean) = if (personaIsFrosted) {
-        Modifier.frostedGlassSurface(
-            shape = shape,
-            borderWidth = if (isActive) 1.dp else 0.5.dp,
-            specularBrush = if (isActive) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = Color.Transparent,
-        )
-    } else {
-        Modifier.liquidGlassSurface(
-            shape = shape,
-            borderWidth = if (isActive) 1.dp else 0.5.dp,
-            specularBrush = if (isActive) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
-            fillColor = Color.Transparent,
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
-        )
-    }
+    fun personaGlassCard(shape: Shape, isActive: Boolean) = Modifier.adaptiveGlassSurface(
+        shape = shape,
+        borderWidth = if (isActive) 1.dp else 0.5.dp,
+        specularBrush = if (isActive) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
+        fillColor = Color.Transparent,
+    )
 
     val overscrollAbsorber = remember {
         object : NestedScrollConnection {

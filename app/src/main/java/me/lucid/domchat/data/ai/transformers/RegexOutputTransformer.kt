@@ -21,14 +21,16 @@ object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
     ): List<UIMessage> {
         val assistant = ctx.assistant
         val displaySetting = runCatching { get<SettingsStore>().settingsFlow.value.displaySetting }.getOrNull()
-        val globalAndPresetRules = displaySetting?.getActiveRegexRules().orEmpty()
+        val globalAndPresetRules = displaySetting?.getActiveRegexRules(ctx.conversationActiveChatPresetId).orEmpty()
         if (assistant.regexes.isEmpty() && globalAndPresetRules.isEmpty()) return messages
         val userName = displaySetting?.getActivePersona()?.name.orEmpty()
         val charName = assistant.effectiveChatName
-        return messages.map { message ->
+        val lastIdx = messages.lastIndex
+        return messages.mapIndexed { msgIndex, message ->
+            val depth = (lastIdx - msgIndex).coerceAtLeast(0)
             val scope = when (message.role) {
                 MessageRole.ASSISTANT -> AssistantAffectScope.ASSISTANT
-                else -> return@map message // Skip non-assistant messages
+                else -> return@mapIndexed message // Skip non-assistant messages
             }
             message.copy(
                 parts = message.parts.map { part ->
@@ -45,6 +47,7 @@ object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
                                 rules = globalAndPresetRules,
                                 targetPlacement = PresetRegexRule.PLACEMENT_AI_OUTPUT,
                                 stage = RegexApplyStage.PERSIST,
+                                depth = depth,
                                 charName = charName,
                                 userName = userName,
                             )
@@ -63,6 +66,7 @@ object RegexOutputTransformer : OutputMessageTransformer, KoinComponent {
                                 rules = globalAndPresetRules,
                                 targetPlacement = PresetRegexRule.PLACEMENT_REASONING,
                                 stage = RegexApplyStage.PERSIST,
+                                depth = depth,
                                 charName = charName,
                                 userName = userName,
                             )

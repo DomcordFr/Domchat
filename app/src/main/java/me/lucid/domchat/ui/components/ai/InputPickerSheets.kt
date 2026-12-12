@@ -75,6 +75,7 @@ import me.lucid.domchat.ui.components.ui.ItemPosition
 import me.lucid.domchat.ui.hooks.rememberAmoledDarkMode
 import me.lucid.domchat.ui.modifier.domChatSheetContainerColor
 import me.lucid.domchat.ui.theme.LocalDarkMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.theme.frostedGlassSurface
 import me.lucid.domchat.ui.theme.liquidGlassSurface
 import me.lucid.domchat.ui.theme.LiquidGlassTokens
@@ -88,22 +89,12 @@ import org.koin.compose.koinInject
  * DomChat unified glass card theme (0xFF141520).
  */
 @Composable
-fun Modifier.lorebookGlassSurface(shape: Shape, isFrosted: Boolean): Modifier = if (isFrosted) {
-    frostedGlassSurface(
-        shape = shape,
-        borderWidth = 0.5.dp,
-        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-        fillColor = Color.Transparent,
-    )
-} else {
-    liquidGlassSurface(
-        shape = shape,
-        borderWidth = 0.5.dp,
-        specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-        fillColor = Color.Transparent,
-        glassMode = LiquidGlassMode.BALANCED_BLEND,
-    )
-}
+fun Modifier.lorebookGlassSurface(shape: Shape, isFrosted: Boolean): Modifier = adaptiveGlassSurface(
+    shape = shape,
+    borderWidth = 0.5.dp,
+    specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+    fillColor = Color.Transparent,
+)
 
 @Composable
 internal fun SkillsPickerSheet(

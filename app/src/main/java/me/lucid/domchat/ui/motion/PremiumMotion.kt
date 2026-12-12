@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.lucid.domchat.data.model.LiquidGlassMode
+import me.lucid.domchat.ui.theme.adaptiveGlassSurface
 import me.lucid.domchat.ui.context.LocalDisplaySetting
 import me.lucid.domchat.ui.hooks.HapticPattern
 import me.lucid.domchat.ui.hooks.rememberPremiumHaptics
@@ -142,33 +143,16 @@ fun LiquidGlassSegmentedTabs(
     val safeIndex = selectedIndex.coerceIn(0, tabs.lastIndex)
     val railShape = RoundedCornerShape(containerCornerRadius)
     val pillShape = RoundedCornerShape(thumbCornerRadius)
-    val isFrosted = if (useRealLiquidGlass) {
-        LocalDisplaySetting.current.liquidGlassMode == LiquidGlassMode.SOFT_FROSTED
-    } else {
-        false
-    }
 
     val railModifier = if (useRealLiquidGlass) {
-        if (isFrosted) {
-            modifier
-                .fillMaxWidth()
-                .frostedGlassSurface(
-                    shape = railShape,
-                    borderWidth = 0.5.dp,
-                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                    fillColor = Color.Transparent,
-                )
-        } else {
-            modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    shape = railShape,
-                    borderWidth = 0.5.dp,
-                    specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
-                    fillColor = Color.Transparent,
-                    glassMode = LiquidGlassMode.BALANCED_BLEND,
-                )
-        }
+        modifier
+            .fillMaxWidth()
+            .adaptiveGlassSurface(
+                shape = railShape,
+                borderWidth = 0.5.dp,
+                specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
+                fillColor = Color.Transparent,
+            )
     } else {
         modifier
             .fillMaxWidth()
@@ -194,26 +178,16 @@ fun LiquidGlassSegmentedTabs(
             // Gliding glass pill thumb: placement-phase offset avoids relayout AND keeps
             // real Liquid Glass backdrop coordinates accurate while gliding across tabs.
             val thumbModifier = if (useRealLiquidGlass) {
-                val positioned = Modifier
+                Modifier
                     .offset { IntOffset(thumbOffsetState.value.roundToPx(), 0) }
                     .width(tabWidth)
                     .fillMaxHeight()
-                if (isFrosted) {
-                    positioned.frostedGlassSurface(
+                    .adaptiveGlassSurface(
                         shape = pillShape,
                         borderWidth = 1.dp,
                         specularBrush = LiquidGlassTokens.SpecularBorderBrush,
                         fillColor = Color.Transparent,
                     )
-                } else {
-                    positioned.liquidGlassSurface(
-                        shape = pillShape,
-                        borderWidth = 1.dp,
-                        specularBrush = LiquidGlassTokens.SpecularBorderBrush,
-                        fillColor = Color.Transparent,
-                        glassMode = LiquidGlassMode.BALANCED_BLEND,
-                    )
-                }
             } else {
                 Modifier
                     .graphicsLayer { translationX = thumbOffsetState.value.toPx() }

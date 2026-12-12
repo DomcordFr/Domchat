@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import me.lucid.domchat.data.model.LiquidGlassMode
 import me.lucid.domchat.ui.hooks.HapticPattern
@@ -171,6 +172,7 @@ fun DomChatSlider(
     glassSurface: Boolean = LocalLiquidGlassSlider.current,
 ) {
     val haptics = rememberPremiumHaptics()
+    val displaySetting = me.lucid.domchat.ui.context.LocalDisplaySetting.current
 
     val rangeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val snapThreshold = rangeSpan * 0.032f
@@ -232,8 +234,9 @@ fun DomChatSlider(
         label = "liquid_slider_badge_scale",
     )
 
-    // Throttled calm ambient clock (~30fps at rest, full display refresh during drag/settle)
+    // Throttled calm ambient clock (~30fps at rest, full refresh rate during interaction)
     var frameTick by remember { mutableLongStateOf(0L) }
+    var lastGoalFraction by remember { mutableFloatStateOf(targetFraction) }
     LaunchedEffect(Unit) {
         var lastNs = 0L
         var lastAmbientDrawNs = 0L
@@ -241,6 +244,11 @@ fun DomChatSlider(
             withFrameMillis { nowMs ->
                 val nowNs = nowMs * 1_000_000L
                 val goalFraction = latestTargetFraction
+                if (abs(goalFraction - lastGoalFraction) > 0.015f) {
+                    val jump = abs(goalFraction - lastGoalFraction)
+                    waveAmp = maxOf(waveAmp, (jump * 2.2f).coerceIn(0.25f, 1.0f))
+                    lastGoalFraction = goalFraction
+                }
                 val activeMotion = isDragging ||
                     abs(goalFraction - springFraction) > 0.002f ||
                     abs(springVel) > 0.004f ||
@@ -255,7 +263,7 @@ fun DomChatSlider(
                     return@withFrameMillis
                 }
                 val elapsedNs = nowNs - lastNs
-                // Throttle calm idle loop to ~30fps (33ms) to preserve battery & GPU headroom
+                // Throttle calm idle loop to ~30fps (32ms) to preserve battery & GPU headroom
                 if (!activeMotion && (nowNs - lastAmbientDrawNs) < 32_000_000L) {
                     return@withFrameMillis
                 }
@@ -379,7 +387,7 @@ fun DomChatSlider(
                 borderWidth = if (isDragging) 1.0.dp else 0.65.dp,
                 specularBrush = if (isDragging) LiquidGlassTokens.SpecularBorderBrush else LiquidGlassTokens.SpecularBorderSubtle,
                 fillColor = Color.White.copy(alpha = 0.06f),
-                glassMode = LiquidGlassMode.BALANCED_BLEND,
+                glassMode = displaySetting.liquidGlassMode,
                 isFloatingControl = true,
             )
         } else {
@@ -422,6 +430,7 @@ fun DomChatSlider(
 
                                 if (!change.pressed) {
                                     if (!horizontalLocked) {
+                                        waveAmp = maxOf(waveAmp, 0.55f)
                                         emitValueForFraction(change.position.x / w)
                                     }
                                     latestOnValueChangeFinished?.invoke()
@@ -872,6 +881,8 @@ fun LivingLiquidBudgetBar(
         }
     }
 
+    val budgetDisplay = me.lucid.domchat.ui.context.LocalDisplaySetting.current
+
     LaunchedEffect(Unit) {
         var lastNs = 0L
         while (isActive) {
@@ -911,7 +922,7 @@ fun LivingLiquidBudgetBar(
             borderWidth = 0.65.dp,
             specularBrush = LiquidGlassTokens.SpecularBorderSubtle,
             fillColor = Color.White.copy(alpha = 0.06f),
-            glassMode = LiquidGlassMode.BALANCED_BLEND,
+            glassMode = budgetDisplay.liquidGlassMode,
             isFloatingControl = true,
         )
     } else {
